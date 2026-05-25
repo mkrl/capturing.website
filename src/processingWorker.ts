@@ -499,15 +499,48 @@ function drawComposite(
     return
   }
 
-  const cameraWidth = Math.round(width * 0.22)
-  const cameraHeight = Math.round(cameraWidth * (cameraFrame.displayHeight / cameraFrame.displayWidth))
+  const cameraSize = Math.round(width * 0.22)
   const margin = Math.round(width * 0.025)
-  const x = corner.endsWith('right') ? width - cameraWidth - margin : margin
-  const y = corner.startsWith('bottom') ? height - cameraHeight - margin : margin
+  const border = Math.max(3, Math.round(cameraSize * 0.018))
+  const radius = Math.round(cameraSize * 0.12)
+  const x = corner.endsWith('right') ? width - cameraSize - margin : margin
+  const y = corner.startsWith('bottom') ? height - cameraSize - margin : margin
+  const sourceSize = Math.min(cameraFrame.displayWidth, cameraFrame.displayHeight)
+  const sourceX = Math.round((cameraFrame.displayWidth - sourceSize) / 2)
+  const sourceY = Math.round((cameraFrame.displayHeight - sourceSize) / 2)
 
   context.fillStyle = '#ffffff'
-  context.fillRect(x - 4, y - 4, cameraWidth + 8, cameraHeight + 8)
-  context.drawImage(cameraFrame, x, y, cameraWidth, cameraHeight)
+  drawRoundedRect(context, x - border, y - border, cameraSize + border * 2, cameraSize + border * 2, radius + border)
+  context.fill()
+
+  context.save()
+  drawRoundedRect(context, x, y, cameraSize, cameraSize, radius)
+  context.clip()
+  context.drawImage(cameraFrame, sourceX, sourceY, sourceSize, sourceSize, x, y, cameraSize, cameraSize)
+  context.restore()
+}
+
+function drawRoundedRect(
+  context: OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+) {
+  const clampedRadius = Math.min(radius, width / 2, height / 2)
+
+  context.beginPath()
+  context.moveTo(x + clampedRadius, y)
+  context.lineTo(x + width - clampedRadius, y)
+  context.quadraticCurveTo(x + width, y, x + width, y + clampedRadius)
+  context.lineTo(x + width, y + height - clampedRadius)
+  context.quadraticCurveTo(x + width, y + height, x + width - clampedRadius, y + height)
+  context.lineTo(x + clampedRadius, y + height)
+  context.quadraticCurveTo(x, y + height, x, y + height - clampedRadius)
+  context.lineTo(x, y + clampedRadius)
+  context.quadraticCurveTo(x, y, x + clampedRadius, y)
+  context.closePath()
 }
 
 function nearestFrame(frames: VideoFrame[], timestamp: number) {
