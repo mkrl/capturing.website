@@ -37,6 +37,12 @@ interface FileSystemDirectoryHandle {
   requestPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>
 }
 
+interface Window {
+  documentPictureInPicture: {
+    requestWindow(options?: { width?: number; height?: number }): Promise<Window>
+  }
+}
+
 declare const MediaStreamTrackProcessor: {
   new (init: { track: MediaStreamTrack & { kind: 'audio' } }): {
     readonly readable: ReadableStream<AudioData>
