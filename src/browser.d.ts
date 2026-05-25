@@ -1,0 +1,41 @@
+interface Window {
+  showDirectoryPicker(options?: { mode?: 'read' | 'readwrite' }): Promise<FileSystemDirectoryHandle>
+}
+
+interface FileSystemCreateWritableOptions {
+  keepExistingData?: boolean
+}
+
+interface FileSystemWritableFileStream extends WritableStream {
+  seek(position: number): Promise<void>
+  write(
+    data:
+      | BufferSource
+      | Blob
+      | string
+      | { type: 'write'; position?: number; data: BufferSource | Blob | string }
+      | { type: 'seek'; position: number }
+      | { type: 'truncate'; size: number },
+  ): Promise<void>
+  close(): Promise<void>
+}
+
+interface FileSystemFileHandle {
+  readonly kind: 'file'
+  readonly name: string
+  createWritable(options?: FileSystemCreateWritableOptions): Promise<FileSystemWritableFileStream>
+  getFile(): Promise<File>
+}
+
+interface FileSystemDirectoryHandle {
+  readonly kind: 'directory'
+  readonly name: string
+  entries(): AsyncIterableIterator<[string, FileSystemFileHandle | FileSystemDirectoryHandle]>
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<FileSystemFileHandle>
+}
+
+declare const MediaStreamTrackProcessor: {
+  new (init: { track: MediaStreamTrack }): {
+    readonly readable: ReadableStream<VideoFrame>
+  }
+}
