@@ -94,22 +94,30 @@ render()
 function render() {
   root.innerHTML = `
     <main class="shell">
-      <header class="hero">
-        <p class="eyebrow">Web-native screen capture</p>
-        <h1>Recorder</h1>
-        <p class="intro">A static, local-first screen recorder that writes compressed WebCodecs output into your chosen folder.</p>
-      </header>
-
-      <section class="panel status-panel">
-        <div>
-          <span class="label">Folder</span>
-          <strong>${state.directoryName || 'Not selected'}</strong>
+      <aside class="sidebar">
+        <div class="brand">
+          <p class="eyebrow">Web-native capture</p>
+          <h1>Recorder</h1>
+          <p>A local-first screen recorder for recoverable, file-system-backed captures.</p>
         </div>
-        <p>${state.status}</p>
-        ${state.error ? `<p class="error">${state.error}</p>` : ''}
+        <section class="status-panel" aria-live="polite">
+          <div>
+            <span class="label">Folder</span>
+            <strong>${state.directoryName || 'Not selected'}</strong>
+          </div>
+          <div>
+            <span class="label">Status</span>
+            <p>${state.error || state.status}</p>
+          </div>
+          <div class="meter ${state.processingProgress ? 'is-active' : ''}" aria-label="Processing progress">
+            <span style="width: ${Math.round(state.processingProgress * 100)}%"></span>
+          </div>
+          ${state.error ? '<span class="status-kind error">Error</span>' : '<span class="status-kind">Ready</span>'}
+        </section>
+      </aside>
+      <section class="workspace">
+        ${renderMode()}
       </section>
-
-      ${renderMode()}
     </main>
   `
 
@@ -176,7 +184,6 @@ function renderMode() {
           </label>
           <button id="process-video" class="primary">Render final video</button>
           <button id="back-to-ready" class="secondary">Back</button>
-          <p class="progress">${state.processingProgress ? `Processing ${Math.round(state.processingProgress * 100)}%` : ''}</p>
         </div>
         <canvas id="preview-canvas" width="960" height="540"></canvas>
       </section>
@@ -529,14 +536,7 @@ async function requestPreview() {
         corner: state.selectedCorner,
       })
     })
-    const context = canvas.getContext('bitmaprenderer')
-    if (context) {
-      context.transferFromImageBitmap(bitmap)
-    } else {
-      const twoD = canvas.getContext('2d')
-      twoD?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-      bitmap.close()
-    }
+    drawPreviewBitmap(bitmap)
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to render preview.')
   }
@@ -566,8 +566,10 @@ async function processSelectedRecording() {
     await new Promise<void>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent<ProcessorMessage>) => {
         if (event.data.type === 'progress') {
-          state.processingProgress = event.data.value
-          render()
+          setProcessingProgress(event.data.value)
+        }
+        if (event.data.type === 'preview') {
+          drawPreviewBitmap(event.data.bitmap)
         }
         if (event.data.type === 'processed') {
           resolve()
@@ -597,8 +599,40 @@ async function processSelectedRecording() {
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to process recording.')
   } finally {
-    state.processingProgress = 0
+    setProcessingProgress(0)
   }
+}
+
+function drawPreviewBitmap(bitmap: ImageBitmap) {
+  const canvas = document.querySelector<HTMLCanvasElement>('#preview-canvas')
+  if (!canvas) {
+    bitmap.close()
+    return
+  }
+
+  const bitmapContext = canvas.getContext('bitmaprenderer')
+  if (bitmapContext) {
+    bitmapContext.transferFromImageBitmap(bitmap)
+    return
+  }
+
+  const twoD = canvas.getContext('2d')
+  twoD?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  bitmap.close()
+}
+
+function setProcessingProgress(value: number) {
+  state.processingProgress = value
+  const meter = document.querySelector<HTMLDivElement>('.meter')
+  const meterValue = meter?.querySelector<HTMLSpanElement>('span')
+
+  if (!meter || !meterValue) {
+    render()
+    return
+  }
+
+  meter.classList.toggle('is-active', value > 0)
+  meterValue.style.width = `${Math.round(value * 100)}%`
 }
 
 function pipeTrackToWorker(track: MediaStreamTrack, worker: Worker, streamId: string) {

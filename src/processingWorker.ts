@@ -187,7 +187,7 @@ async function processVideo(
     screenFrame.close()
 
     if (index % 10 === 0) {
-      workerSelf.postMessage({ type: 'progress', value: index / screenFrames.length })
+      postRenderUpdate(canvas, index / screenFrames.length)
       await encoder.flush()
     }
   }
@@ -253,7 +253,7 @@ async function processWithMediabunny(
     screenFrame.close()
 
     if (index % 10 === 0) {
-      workerSelf.postMessage({ type: 'progress', value: index / screenFrames.length })
+      postRenderUpdate(canvas, index / screenFrames.length)
     }
   }
 
@@ -263,6 +263,12 @@ async function processWithMediabunny(
   audioSource?.close()
   await output.finalize()
   workerSelf.postMessage({ type: 'progress', value: 1 })
+}
+
+function postRenderUpdate(canvas: OffscreenCanvas, value: number) {
+  const bitmap = canvas.transferToImageBitmap()
+  workerSelf.postMessage({ type: 'preview', bitmap }, [bitmap])
+  workerSelf.postMessage({ type: 'progress', value })
 }
 
 async function createAudioSource(outputFormat: MediabunnyFormat, audioSamples: AudioSample[]) {
