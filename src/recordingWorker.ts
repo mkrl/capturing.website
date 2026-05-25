@@ -1,9 +1,12 @@
 import {
   AppendOnlyStreamTarget,
+  AudioSample,
+  AudioSampleSource,
   Output,
   VideoSample,
   VideoSampleSource,
   WebMOutputFormat,
+  getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from 'mediabunny'
 
@@ -18,11 +21,17 @@ type FrameMessage = {
   frame: VideoFrame
 }
 
+type AudioMessage = {
+  type: 'audio'
+  streamId: string
+  audioData: AudioData
+}
+
 type StopMessage = {
   type: 'stop'
 }
 
-type WorkerMessage = StartMessage | FrameMessage | StopMessage
+type WorkerMessage = StartMessage | FrameMessage | AudioMessage | StopMessage
 
 type StreamConfig = {
   id: string
@@ -30,14 +39,20 @@ type StreamConfig = {
   width: number
   height: number
   frameRate: number
+  audio?: {
+    sampleRate: number
+    numberOfChannels: number
+  }
 }
 
 type StreamRecorder = {
   config: StreamConfig
   output: Output
   source: VideoSampleSource
+  audioSource?: AudioSampleSource
   frameCount: number
   firstTimestamp?: number
+  firstAudioTimestamp?: number
   pending: Promise<void>
 }
 
@@ -64,6 +79,11 @@ async function handleMessage(message: WorkerMessage) {
 
     if (message.type === 'frame') {
       queueFrame(message.streamId, message.frame)
+      return
+    }
+
+    if (message.type === 'audio') {
+      queueAudio(message.streamId, message.audioData)
       return
     }
 
@@ -105,17 +125,39 @@ async function createStream(config: StreamConfig): Promise<StreamRecorder> {
     bitrate: estimateBitrate(config.width, config.height, config.frameRate),
     keyFrameInterval: 2,
   })
+  const audioSource = config.audio ? await createAudioSource(config.audio) : undefined
 
   output.addVideoTrack(source)
+  if (audioSource) {
+    output.addAudioTrack(audioSource)
+  }
   await output.start()
 
   return {
     config,
     output,
     source,
+    audioSource,
     frameCount: 0,
     pending: Promise.resolve(),
   }
+}
+
+async function createAudioSource(audio: { sampleRate: number; numberOfChannels: number }) {
+  const codec = await getFirstEncodableAudioCodec(['opus'], {
+    sampleRate: audio.sampleRate,
+    numberOfChannels: audio.numberOfChannels,
+    bitrate: 128_000,
+  })
+
+  if (!codec) {
+    throw new Error('This browser cannot encode Opus microphone audio.')
+  }
+
+  return new AudioSampleSource({
+    codec,
+    bitrate: 128_000,
+  })
 }
 
 function queueFrame(streamId: string, frame: VideoFrame) {
@@ -149,11 +191,42 @@ async function addFrame(stream: StreamRecorder, frame: VideoFrame) {
   }
 }
 
+function queueAudio(streamId: string, audioData: AudioData) {
+  const stream = streams.get(streamId)
+  if (!stream?.audioSource) {
+    audioData.close()
+    return
+  }
+
+  stream.pending = stream.pending.then(() => addAudio(stream, audioData)).catch((error: unknown) => {
+    audioData.close()
+    workerSelf.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Audio encoding failed.' })
+  })
+}
+
+async function addAudio(stream: StreamRecorder, audioData: AudioData) {
+  if (!stream.audioSource) {
+    audioData.close()
+    return
+  }
+
+  stream.firstAudioTimestamp ??= audioData.timestamp
+  const sample = new AudioSample(audioData)
+  sample.setTimestamp(Math.max(0, (audioData.timestamp - stream.firstAudioTimestamp) / 1_000_000))
+
+  try {
+    await stream.audioSource.add(sample)
+  } finally {
+    sample.close()
+  }
+}
+
 async function stop() {
   await Promise.all(
     [...streams.values()].map(async (stream) => {
       await stream.pending
       stream.source.close()
+      stream.audioSource?.close()
       await stream.output.finalize()
     }),
   )

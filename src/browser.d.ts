@@ -35,6 +35,9 @@ interface FileSystemDirectoryHandle {
 }
 
 declare const MediaStreamTrackProcessor: {
+  new (init: { track: MediaStreamTrack & { kind: 'audio' } }): {
+    readonly readable: ReadableStream<AudioData>
+  }
   new (init: { track: MediaStreamTrack }): {
     readonly readable: ReadableStream<VideoFrame>
   }

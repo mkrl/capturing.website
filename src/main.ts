@@ -13,6 +13,7 @@ type RecordingManifest = {
   screenFile: string
   cameraFile?: string
   processedFile?: string
+  microphone?: boolean
   screen: {
     width: number
     height: number
@@ -50,7 +51,8 @@ type ActiveRecording = {
   worker: Worker
   screenStream: MediaStream
   cameraStream?: MediaStream
-  readers: ReadableStreamDefaultReader<VideoFrame>[]
+  microphoneStream?: MediaStream
+  readers: Array<ReadableStreamDefaultReader<VideoFrame> | ReadableStreamDefaultReader<AudioData>>
   startedAt: number
 }
 
@@ -67,6 +69,7 @@ const state = {
   directoryName: '',
   cameraEnabled: true,
   cameraPreview: true,
+  microphoneEnabled: true,
   recording: undefined as ActiveRecording | undefined,
   recordings: [] as RecordingManifest[],
   selectedRecordingId: '',
@@ -192,6 +195,10 @@ function renderMode() {
           <input id="camera-preview-toggle" type="checkbox" ${state.cameraPreview ? 'checked' : ''}>
           Show camera preview while recording
         </label>
+        <label class="check">
+          <input id="microphone-enabled" type="checkbox" ${state.microphoneEnabled ? 'checked' : ''}>
+          Record microphone voiceover
+        </label>
       </div>
       <button id="start-recording" class="primary">Start screen recording</button>
     </section>
@@ -219,7 +226,7 @@ function renderRecordings() {
             <article class="recording-card ${state.selectedRecordingId === recording.id ? 'selected' : ''}">
               <div>
                 <strong>${recording.id}</strong>
-                <span>${recording.status}${recording.cameraFile ? ' · camera captured' : ''}</span>
+                <span>${recording.status}${recording.cameraFile ? ' · camera captured' : ''}${recording.microphone ? ' · microphone captured' : ''}</span>
               </div>
               <button class="secondary select-recording" data-recording-id="${recording.id}">Process</button>
             </article>
@@ -242,6 +249,9 @@ function bindEvents() {
   })
   document.querySelector<HTMLInputElement>('#camera-preview-toggle')?.addEventListener('change', (event) => {
     state.cameraPreview = (event.currentTarget as HTMLInputElement).checked
+  })
+  document.querySelector<HTMLInputElement>('#microphone-enabled')?.addEventListener('change', (event) => {
+    state.microphoneEnabled = (event.currentTarget as HTMLInputElement).checked
   })
   document.querySelector<HTMLInputElement>('#include-camera')?.addEventListener('change', (event) => {
     state.includeCamera = (event.currentTarget as HTMLInputElement).checked
@@ -306,17 +316,21 @@ async function startRecording() {
     return
   }
 
+  let screenStream: MediaStream | undefined
+  let cameraStream: MediaStream | undefined
+  let microphoneStream: MediaStream | undefined
+
   try {
-    const screenStream = await navigator.mediaDevices.getDisplayMedia({
+    screenStream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: 30, max: 30 } },
       audio: false,
     })
     const screenTrack = screenStream.getVideoTracks()[0]
     const screenSettings = screenTrack.getSettings()
 
-    let cameraStream: MediaStream | undefined
     let cameraTrack: MediaStreamTrack | undefined
     let cameraSettings: MediaTrackSettings | undefined
+    let microphoneTrack: MediaStreamTrack | undefined
 
     if (state.cameraEnabled) {
       cameraStream = await navigator.mediaDevices.getUserMedia({
@@ -327,6 +341,18 @@ async function startRecording() {
       cameraSettings = cameraTrack.getSettings()
     }
 
+    if (state.microphoneEnabled) {
+      microphoneStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      })
+      microphoneTrack = microphoneStream.getAudioTracks()[0]
+    }
+
     const id = createRecordingId()
     const manifest: RecordingManifest = {
       id,
@@ -334,6 +360,7 @@ async function startRecording() {
       status: 'recording',
       screenFile: `${id}.screen.webm`,
       cameraFile: cameraTrack ? `${id}.camera.webm` : undefined,
+      microphone: Boolean(microphoneTrack),
       screen: {
         width: screenSettings.width || 1920,
         height: screenSettings.height || 1080,
@@ -354,7 +381,6 @@ async function startRecording() {
     const screenFile = await state.directory.getFileHandle(manifest.screenFile, { create: true })
     const cameraFile = manifest.cameraFile ? await state.directory.getFileHandle(manifest.cameraFile, { create: true }) : undefined
     const ready = waitForRecorder(worker)
-
     worker.postMessage({
       type: 'start',
       streams: [
@@ -364,6 +390,12 @@ async function startRecording() {
           width: manifest.screen.width,
           height: manifest.screen.height,
           frameRate: manifest.screen.frameRate,
+          audio: microphoneTrack
+            ? {
+                sampleRate: microphoneTrack.getSettings().sampleRate || 48000,
+                numberOfChannels: microphoneTrack.getSettings().channelCount || 1,
+              }
+            : undefined,
         },
         ...(cameraFile && manifest.camera
           ? [
@@ -384,6 +416,7 @@ async function startRecording() {
     const readers = [
       pipeTrackToWorker(screenTrack, worker, 'screen'),
       ...(cameraTrack ? [pipeTrackToWorker(cameraTrack, worker, 'camera')] : []),
+      ...(microphoneTrack ? [pipeAudioTrackToWorker(microphoneTrack, worker, 'screen')] : []),
     ]
 
     state.recording = {
@@ -392,6 +425,7 @@ async function startRecording() {
       worker,
       screenStream,
       cameraStream,
+      microphoneStream,
       readers,
       startedAt: performance.now(),
     }
@@ -399,6 +433,9 @@ async function startRecording() {
     setMode('recording')
     setStatus(`Recording ${id}. Keep this tab open for the most complete final header.`)
   } catch (error) {
+    screenStream?.getTracks().forEach((track) => track.stop())
+    cameraStream?.getTracks().forEach((track) => track.stop())
+    microphoneStream?.getTracks().forEach((track) => track.stop())
     stopTracks()
     setError(error instanceof Error ? error.message : 'Unable to start recording.')
   }
@@ -587,6 +624,29 @@ function pipeTrackToWorker(track: MediaStreamTrack, worker: Worker, streamId: st
   return reader
 }
 
+function pipeAudioTrackToWorker(track: MediaStreamTrack, worker: Worker, streamId: string) {
+  const processor = new MediaStreamTrackProcessor({ track: track as MediaStreamTrack & { kind: 'audio' } })
+  const reader = processor.readable.getReader()
+
+  const pump = async () => {
+    while (true) {
+      const result = await reader.read()
+      if (result.done) {
+        break
+      }
+      worker.postMessage({ type: 'audio', streamId, audioData: result.value }, [result.value])
+    }
+  }
+
+  void pump().catch((error: unknown) => {
+    if (error instanceof Error && error.name !== 'AbortError') {
+      setError(error.message)
+    }
+  })
+
+  return reader
+}
+
 function waitForRecorder(worker: Worker) {
   return new Promise<void>((resolve, reject) => {
     worker.onmessage = (event: MessageEvent<RecorderMessage>) => {
@@ -652,6 +712,7 @@ function supportsRecordingPipeline() {
 function stopTracks() {
   state.recording?.screenStream.getTracks().forEach((track) => track.stop())
   state.recording?.cameraStream?.getTracks().forEach((track) => track.stop())
+  state.recording?.microphoneStream?.getTracks().forEach((track) => track.stop())
 }
 
 function clearMessages() {

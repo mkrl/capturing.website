@@ -1,5 +1,7 @@
 import {
   ALL_FORMATS,
+  AudioSampleSink,
+  AudioSampleSource,
   BlobSource,
   CanvasSource,
   Input,
@@ -10,7 +12,10 @@ import {
   StreamTarget,
   VideoSampleSink,
   WebMOutputFormat,
+  getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
+  type AudioCodec,
+  type AudioSample,
   type OutputFormat,
   type StreamTargetChunk,
   type VideoCodec,
@@ -122,6 +127,7 @@ async function processVideo(
   corner: Corner,
 ) {
   const screen = await loadVideo(screenFile)
+  const audioSamples = outputFormat !== 'ivf-vp8' ? await loadAudio(screenFile) : []
   const camera = cameraFile && includeCamera ? await loadVideo(cameraFile) : undefined
   const cameraFrames = camera?.frames ?? []
   const screenFrames = screen.frames
@@ -133,7 +139,17 @@ async function processVideo(
   }
 
   if (outputFormat !== 'ivf-vp8') {
-    await processWithMediabunny(screen, screenFrames, cameraFrames, canvas, context, outputFile, outputFormat, corner)
+    await processWithMediabunny(
+      screen,
+      screenFrames,
+      cameraFrames,
+      audioSamples,
+      canvas,
+      context,
+      outputFile,
+      outputFormat,
+      corner,
+    )
     return
   }
 
@@ -188,6 +204,7 @@ async function processWithMediabunny(
   screen: LoadedVideo,
   screenFrames: VideoFrame[],
   cameraFrames: VideoFrame[],
+  audioSamples: AudioSample[],
   canvas: OffscreenCanvas,
   context: OffscreenCanvasRenderingContext2D,
   outputFile: FileSystemFileHandle,
@@ -215,11 +232,16 @@ async function processWithMediabunny(
     bitrate: QUALITY_HIGH,
     keyFrameInterval: 2,
   })
+  const audioSource = await createAudioSource(outputFormat, audioSamples)
   const firstTimestamp = screenFrames[0]?.timestamp ?? 0
   const frameDuration = 1 / screen.frameRate
 
   output.addVideoTrack(source)
+  if (audioSource) {
+    output.addAudioTrack(audioSource)
+  }
   await output.start()
+  const audioWrite = audioSource ? addAudioSamples(audioSource, audioSamples) : Promise.resolve()
 
   for (let index = 0; index < screenFrames.length; index += 1) {
     const screenFrame = screenFrames[index]
@@ -236,9 +258,47 @@ async function processWithMediabunny(
   }
 
   cameraFrames.forEach((frame) => frame.close())
+  await audioWrite
   source.close()
+  audioSource?.close()
   await output.finalize()
   workerSelf.postMessage({ type: 'progress', value: 1 })
+}
+
+async function createAudioSource(outputFormat: MediabunnyFormat, audioSamples: AudioSample[]) {
+  if (!audioSamples.length) {
+    return undefined
+  }
+
+  const preferredCodec = getAudioCodecForFormat(outputFormat)
+  const supportedCodec = await getFirstEncodableAudioCodec([preferredCodec], {
+    numberOfChannels: audioSamples[0]?.numberOfChannels,
+    sampleRate: audioSamples[0]?.sampleRate,
+    bitrate: 128_000,
+  })
+
+  if (!supportedCodec) {
+    throw new Error(`${preferredCodec.toUpperCase()} audio is not supported by this browser.`)
+  }
+
+  return new AudioSampleSource({
+    codec: supportedCodec,
+    bitrate: 128_000,
+  })
+}
+
+async function addAudioSamples(source: AudioSampleSource, samples: AudioSample[]) {
+  try {
+    for (const sample of samples) {
+      await source.add(sample)
+    }
+  } finally {
+    samples.forEach((sample) => sample.close())
+  }
+}
+
+function getAudioCodecForFormat(outputFormat: MediabunnyFormat): AudioCodec {
+  return outputFormat === 'mp4-avc' ? 'aac' : 'opus'
 }
 
 function createMediabunnyOutputFormat(outputFormat: MediabunnyFormat): {
@@ -316,6 +376,39 @@ async function loadMediabunnyVideo(file: File, frameLimit: number): Promise<Load
       frameRate: averageDuration > 0 ? Math.max(1, Math.round(1 / averageDuration)) : 30,
       frames,
     }
+  } finally {
+    input.dispose()
+  }
+}
+
+async function loadAudio(file: File): Promise<AudioSample[]> {
+  const header = await file.slice(0, 32).arrayBuffer()
+  const view = new DataView(header)
+
+  if (header.byteLength >= 12 && readAscii(view, 0, 4) === 'DKIF') {
+    return []
+  }
+
+  const input = new Input({
+    source: new BlobSource(file),
+    formats: ALL_FORMATS,
+  })
+
+  try {
+    const track = await input.getPrimaryAudioTrack()
+    if (!track) {
+      return []
+    }
+
+    const sink = new AudioSampleSink(track)
+    const samples: AudioSample[] = []
+
+    for await (const sample of sink.samples()) {
+      samples.push(sample.clone())
+      sample.close()
+    }
+
+    return samples
   } finally {
     input.dispose()
   }
