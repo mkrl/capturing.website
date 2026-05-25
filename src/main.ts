@@ -1,5 +1,9 @@
 import './style.css'
 
+const DIRECTORY_DB_NAME = 'recorder-directory-permissions'
+const DIRECTORY_DB_STORE = 'handles'
+const LAST_DIRECTORY_KEY = 'last-directory'
+
 type AppMode = 'setup' | 'ready' | 'recording' | 'processing'
 type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 type FinalFormat = 'mp4-avc' | 'webm-vp9' | 'webm-vp8' | 'mkv-avc' | 'ivf-vp8'
@@ -67,6 +71,7 @@ const state = {
   mode: 'setup' as AppMode,
   directory: undefined as FileSystemDirectoryHandle | undefined,
   directoryName: '',
+  savedDirectory: undefined as FileSystemDirectoryHandle | undefined,
   cameraEnabled: true,
   cameraPreview: true,
   microphoneEnabled: true,
@@ -76,7 +81,7 @@ const state = {
   selectedCorner: 'bottom-right' as Corner,
   selectedFormat: 'mp4-avc' as FinalFormat,
   includeCamera: true,
-  status: 'Choose a folder to begin. Browser security requires this to be a user action.',
+  status: 'Checking saved folder permission...',
   error: '',
   processingProgress: 0,
 }
@@ -90,6 +95,7 @@ if (!app) {
 const root = app
 
 render()
+void restoreSavedDirectoryOnLoad()
 
 function render() {
   root.innerHTML = `
@@ -104,6 +110,7 @@ function render() {
           <div>
             <span class="label">Folder</span>
             <strong>${state.directoryName || 'Not selected'}</strong>
+            ${state.directory ? '<button id="choose-folder" class="text-button" type="button">Select another folder</button>' : ''}
           </div>
           <div>
             <span class="label">Status</span>
@@ -130,6 +137,11 @@ function renderMode() {
       <section class="panel action-panel">
         <h2>Start with storage permission</h2>
         <p>The app stores screen and camera tracks as separate compressed append-only WebM files plus a manifest. Reopen the same folder later to process interrupted recordings.</p>
+        ${
+          state.savedDirectory
+            ? `<button id="restore-folder" class="primary" type="button">Use last folder <em>${state.savedDirectory.name}</em></button>`
+            : ''
+        }
         <button id="choose-folder" class="primary">Choose recording folder</button>
       </section>
     `
@@ -246,6 +258,7 @@ function renderRecordings() {
 
 function bindEvents() {
   document.querySelector<HTMLButtonElement>('#choose-folder')?.addEventListener('click', chooseFolder)
+  document.querySelector<HTMLButtonElement>('#restore-folder')?.addEventListener('click', restoreSavedDirectory)
   document.querySelector<HTMLButtonElement>('#start-recording')?.addEventListener('click', startRecording)
   document.querySelector<HTMLButtonElement>('#stop-recording')?.addEventListener('click', stopRecording)
   document.querySelector<HTMLButtonElement>('#refresh-recordings')?.addEventListener('click', refreshRecordings)
@@ -300,14 +313,121 @@ async function chooseFolder() {
   }
 
   try {
-    state.directory = await window.showDirectoryPicker({ mode: 'readwrite' })
-    state.directoryName = state.directory.name
-    await refreshRecordings()
-    setMode('ready')
-    setStatus('Folder permission granted. Ready to record or process existing captures.')
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite' })
+    let status = 'Folder permission granted. Ready to record or process existing captures.'
+
+    try {
+      await persistDirectoryHandle(handle)
+    } catch (error) {
+      status = 'Folder permission granted, but this browser could not remember it for next time.'
+      console.warn(error)
+    }
+
+    await applyDirectoryHandle(handle, status)
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Folder access was not granted.')
   }
+}
+
+async function restoreSavedDirectoryOnLoad() {
+  try {
+    const handle = await loadPersistedDirectoryHandle()
+    state.savedDirectory = handle
+
+    if (!handle) {
+      setStatus('Choose a folder to begin. Browser security requires this to be a user action.')
+      return
+    }
+
+    const permission = await handle.queryPermission({ mode: 'readwrite' })
+    if (permission === 'granted') {
+      await applyDirectoryHandle(handle, 'Restored saved folder permission. Ready to record or process existing captures.')
+      return
+    }
+
+    setStatus('Use the last folder to continue, or choose a new recording folder.')
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Could not check saved folder permission.')
+  }
+}
+
+async function restoreSavedDirectory() {
+  clearMessages()
+
+  if (!state.savedDirectory) {
+    setError('No saved folder permission was found.')
+    return
+  }
+
+  try {
+    const permission = await state.savedDirectory.requestPermission({ mode: 'readwrite' })
+    if (permission !== 'granted') {
+      setError('Permission was not granted for the saved folder.')
+      return
+    }
+
+    await applyDirectoryHandle(state.savedDirectory, 'Restored saved folder permission. Ready to record or process existing captures.')
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Could not restore saved folder permission.')
+  }
+}
+
+async function applyDirectoryHandle(handle: FileSystemDirectoryHandle, status: string) {
+  state.directory = handle
+  state.directoryName = handle.name
+  state.savedDirectory = handle
+  await refreshRecordings()
+  setMode('ready')
+  setStatus(status)
+}
+
+async function persistDirectoryHandle(handle: FileSystemDirectoryHandle) {
+  const db = await openDirectoryDb()
+
+  try {
+    await runObjectStoreRequest(db, 'readwrite', (store) => store.put(handle, LAST_DIRECTORY_KEY))
+  } finally {
+    db.close()
+  }
+}
+
+async function loadPersistedDirectoryHandle() {
+  const db = await openDirectoryDb()
+
+  try {
+    return await runObjectStoreRequest<FileSystemDirectoryHandle | undefined>(db, 'readonly', (store) =>
+      store.get(LAST_DIRECTORY_KEY),
+    )
+  } finally {
+    db.close()
+  }
+}
+
+function openDirectoryDb() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DIRECTORY_DB_NAME, 1)
+
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(DIRECTORY_DB_STORE)
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new Error('Could not open IndexedDB.'))
+  })
+}
+
+function runObjectStoreRequest<Result>(
+  db: IDBDatabase,
+  mode: IDBTransactionMode,
+  callback: (store: IDBObjectStore) => IDBRequest<Result>,
+) {
+  return new Promise<Result>((resolve, reject) => {
+    const transaction = db.transaction(DIRECTORY_DB_STORE, mode)
+    const request = callback(transaction.objectStore(DIRECTORY_DB_STORE))
+
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed.'))
+    transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB transaction failed.'))
+  })
 }
 
 async function startRecording() {
