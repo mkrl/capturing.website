@@ -118,7 +118,7 @@ function renderMode() {
     return `
       <section class="panel action-panel">
         <h2>Start with storage permission</h2>
-        <p>The app stores raw screen and camera tracks as separate compressed IVF files plus a manifest. Reopen the same folder later to process interrupted recordings.</p>
+        <p>The app stores screen and camera tracks as separate compressed append-only WebM files plus a manifest. Reopen the same folder later to process interrupted recordings.</p>
         <button id="choose-folder" class="primary">Choose recording folder</button>
       </section>
     `
@@ -332,8 +332,8 @@ async function startRecording() {
       id,
       createdAt: new Date().toISOString(),
       status: 'recording',
-      screenFile: `${id}.screen.ivf`,
-      cameraFile: cameraTrack ? `${id}.camera.ivf` : undefined,
+      screenFile: `${id}.screen.webm`,
+      cameraFile: cameraTrack ? `${id}.camera.webm` : undefined,
       screen: {
         width: screenSettings.width || 1920,
         height: screenSettings.height || 1080,

@@ -1,10 +1,14 @@
 import {
+  ALL_FORMATS,
+  BlobSource,
   CanvasSource,
+  Input,
   MkvOutputFormat,
   Mp4OutputFormat,
   Output,
   QUALITY_HIGH,
   StreamTarget,
+  VideoSampleSink,
   WebMOutputFormat,
   getFirstEncodableVideoCodec,
   type OutputFormat,
@@ -49,6 +53,13 @@ type IvfVideo = {
   frames: IvfFrame[]
 }
 
+type LoadedVideo = {
+  width: number
+  height: number
+  frameRate: number
+  frames: VideoFrame[]
+}
+
 type WorkerScope = {
   postMessage(message: unknown, transfer?: Transferable[]): void
   onmessage: ((event: MessageEvent<WorkerMessage>) => void) | null
@@ -81,11 +92,10 @@ async function handleMessage(message: WorkerMessage) {
 }
 
 async function renderPreview(screenFile: File, cameraFile: File | undefined, includeCamera: boolean, corner: Corner) {
-  const screen = parseIvf(await screenFile.arrayBuffer())
-  const camera = cameraFile ? parseIvf(await cameraFile.arrayBuffer()) : undefined
-  const [screenFrame] = await decodeFrames({ ...screen, frames: screen.frames.slice(0, 1) })
-  const [cameraFrame] =
-    camera && includeCamera ? await decodeFrames({ ...camera, frames: camera.frames.slice(0, 1) }) : []
+  const screen = await loadVideo(screenFile, 1)
+  const camera = cameraFile ? await loadVideo(cameraFile, 1) : undefined
+  const [screenFrame] = screen.frames
+  const [cameraFrame] = camera && includeCamera ? camera.frames : []
 
   if (!screenFrame) {
     throw new Error('The selected screen recording has no decodable frames.')
@@ -111,10 +121,10 @@ async function processVideo(
   includeCamera: boolean,
   corner: Corner,
 ) {
-  const screen = parseIvf(await screenFile.arrayBuffer())
-  const camera = cameraFile && includeCamera ? parseIvf(await cameraFile.arrayBuffer()) : undefined
-  const cameraFrames = camera ? await decodeFrames(camera) : []
-  const screenFrames = await decodeFrames(screen)
+  const screen = await loadVideo(screenFile)
+  const camera = cameraFile && includeCamera ? await loadVideo(cameraFile) : undefined
+  const cameraFrames = camera?.frames ?? []
+  const screenFrames = screen.frames
   const canvas = new OffscreenCanvas(screen.width, screen.height)
   const context = canvas.getContext('2d')
 
@@ -175,7 +185,7 @@ async function processVideo(
 }
 
 async function processWithMediabunny(
-  screen: IvfVideo,
+  screen: LoadedVideo,
   screenFrames: VideoFrame[],
   cameraFrames: VideoFrame[],
   canvas: OffscreenCanvas,
@@ -248,6 +258,67 @@ function createMediabunnyOutputFormat(outputFormat: MediabunnyFormat): {
   }
 
   return { format: new WebMOutputFormat(), codec: 'vp8' }
+}
+
+async function loadVideo(file: File, frameLimit = Number.POSITIVE_INFINITY): Promise<LoadedVideo> {
+  const header = await file.slice(0, 32).arrayBuffer()
+  const view = new DataView(header)
+
+  if (header.byteLength >= 12 && readAscii(view, 0, 4) === 'DKIF') {
+    const ivf = parseIvf(await file.arrayBuffer())
+    const limitedFrames = Number.isFinite(frameLimit) ? ivf.frames.slice(0, frameLimit) : ivf.frames
+    return {
+      width: ivf.width,
+      height: ivf.height,
+      frameRate: ivf.frameRate,
+      frames: await decodeFrames({ ...ivf, frames: limitedFrames }),
+    }
+  }
+
+  return loadMediabunnyVideo(file, frameLimit)
+}
+
+async function loadMediabunnyVideo(file: File, frameLimit: number): Promise<LoadedVideo> {
+  const input = new Input({
+    source: new BlobSource(file),
+    formats: ALL_FORMATS,
+  })
+
+  try {
+    const track = await input.getPrimaryVideoTrack()
+    if (!track) {
+      throw new Error('The selected recording has no video track.')
+    }
+
+    const sink = new VideoSampleSink(track)
+    const frames: VideoFrame[] = []
+    let durationSum = 0
+
+    for await (const sample of sink.samples()) {
+      frames.push(sample.toVideoFrame())
+      durationSum += sample.duration
+      sample.close()
+
+      if (frames.length >= frameLimit) {
+        break
+      }
+    }
+
+    if (!frames.length) {
+      throw new Error('The selected recording has no decodable frames.')
+    }
+
+    const averageDuration = durationSum / frames.length
+
+    return {
+      width: await track.getCodedWidth(),
+      height: await track.getCodedHeight(),
+      frameRate: averageDuration > 0 ? Math.max(1, Math.round(1 / averageDuration)) : 30,
+      frames,
+    }
+  } finally {
+    input.dispose()
+  }
 }
 
 function parseIvf(buffer: ArrayBuffer): IvfVideo {
