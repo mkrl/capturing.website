@@ -301,7 +301,7 @@ h2 {
   align-items: center;
   margin-top: 12px;
   color: var(--text);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .check input {
@@ -328,7 +328,34 @@ h2 {
 }
 
 .controls {
-  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0;
+  min-height: clamp(220px, 32vh, 360px);
+  padding: 0;
+}
+
+.start-recording-button {
+  width: 100%;
+  min-height: 100%;
+  border: 0;
+  font-size: clamp(2rem, 5vw, 5rem);
+  letter-spacing: -0.06em;
+  line-height: 0.9;
+  text-align: center;
+}
+
+.controls-options {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: clamp(22px, 4vw, 44px);
+  border-left: 1px solid var(--line);
+}
+
+.controls-options .check:first-of-type {
+  margin-top: 0;
 }
 
 .workspace > .panel:last-child {
@@ -347,6 +374,12 @@ h2 {
 .recording-card {
   padding: 16px;
   border: 1px solid var(--line);
+}
+
+.recording-card-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .recording-card.selected {
@@ -457,11 +490,23 @@ h2 {
   }
 
   .action-panel,
-  .controls,
   .section-heading,
   .recording-card {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .controls {
+    grid-template-columns: 1fr;
+  }
+
+  .start-recording-button {
+    min-height: 220px;
+  }
+
+  .controls-options {
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 
   .action-panel {

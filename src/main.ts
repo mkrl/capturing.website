@@ -154,6 +154,7 @@ function renderMode() {
           <h2>Recording in progress</h2>
           <p>Screen and camera tracks are encoded in a worker and flushed to disk as separate files.</p>
           <div class="recording-dot"><span></span> Live</div>
+          <br>
           <button id="stop-recording" class="danger">Stop and process</button>
         </div>
         <video id="camera-preview" class="${state.cameraPreview ? '' : 'hidden'} ${state.selectedCorner}" autoplay muted playsinline></video>
@@ -204,8 +205,8 @@ function renderMode() {
 
   return `
     <section class="panel controls">
-      <div>
-        <h2>Record</h2>
+      <button id="start-recording" class="primary start-recording-button">Start recording</button>
+      <div class="controls-options">
         <label class="check">
           <input id="camera-enabled" type="checkbox" ${state.cameraEnabled ? 'checked' : ''}>
           Capture separate camera feed
@@ -219,7 +220,6 @@ function renderMode() {
           Record microphone voiceover
         </label>
       </div>
-      <button id="start-recording" class="primary">Start screen recording</button>
     </section>
 
     <section class="panel">
@@ -247,7 +247,10 @@ function renderRecordings() {
                 <strong>${recording.id}</strong>
                 <span>${recording.status}${recording.cameraFile ? ' · camera captured' : ''}${recording.microphone ? ' · microphone captured' : ''}</span>
               </div>
-              <button class="secondary select-recording" data-recording-id="${recording.id}">Process</button>
+              <div class="recording-card-actions">
+                <button class="secondary select-recording" data-recording-id="${recording.id}">Process</button>
+                <button class="danger delete-recording" data-recording-id="${recording.id}" title="Delete all files for this recording">Delete</button>
+              </div>
             </article>
           `,
         )
@@ -296,6 +299,10 @@ function bindEvents() {
       setMode('processing')
       void requestPreview()
     })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.delete-recording').forEach((button) => {
+    button.addEventListener('click', () => void deleteRecording(button.dataset.recordingId || ''))
   })
 
   const preview = document.querySelector<HTMLVideoElement>('#camera-preview')
@@ -598,6 +605,40 @@ async function stopRecording() {
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to finalize recording.')
   }
+}
+
+async function deleteRecording(id: string) {
+  if (!state.directory || !id) return
+
+  const recording = state.recordings.find((r) => r.id === id)
+  if (!recording) return
+
+  clearMessages()
+
+  const filesToDelete = [
+    `${id}.manifest.json`,
+    recording.screenFile,
+    recording.cameraFile,
+    recording.processedFile,
+  ].filter(Boolean) as string[]
+
+  let deletedCount = 0
+
+  for (const name of filesToDelete) {
+    try {
+      await state.directory.removeEntry(name)
+      deletedCount++
+    } catch {
+      // File may not exist (e.g. aborted recording with no camera) — skip silently
+    }
+  }
+
+  if (state.selectedRecordingId === id) {
+    state.selectedRecordingId = ''
+  }
+
+  await refreshRecordings()
+  setStatus(`Deleted ${deletedCount} file${deletedCount !== 1 ? 's' : ''} for recording ${id}.`)
 }
 
 async function refreshRecordings() {

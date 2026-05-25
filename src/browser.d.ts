@@ -32,6 +32,7 @@ interface FileSystemDirectoryHandle {
   readonly name: string
   entries(): AsyncIterableIterator<[string, FileSystemFileHandle | FileSystemDirectoryHandle]>
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileSystemFileHandle>
+  removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>
   queryPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>
   requestPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>
 }
