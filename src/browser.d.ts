@@ -39,8 +39,17 @@ interface FileSystemDirectoryHandle {
 
 interface Window {
   documentPictureInPicture: {
-    requestWindow(options?: { width?: number; height?: number }): Promise<Window>
+    requestWindow(options?: { width?: number; height?: number; preferInitialWindowPlacement?: boolean }): Promise<Window>
   }
+  launchQueue?: LaunchQueue
+}
+
+interface LaunchQueue {
+  setConsumer(consumer: (params: LaunchParams) => void): void
+}
+
+interface LaunchParams {
+  readonly files: FileSystemFileHandle[]
 }
 
 declare const MediaStreamTrackProcessor: {

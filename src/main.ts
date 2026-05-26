@@ -3,6 +3,8 @@ import './style.css'
 const DIRECTORY_DB_NAME = 'recorder-directory-permissions'
 const DIRECTORY_DB_STORE = 'handles'
 const LAST_DIRECTORY_KEY = 'last-directory'
+const RECORDING_MANIFEST_EXTENSION = '.recordthing'
+const LEGACY_RECORDING_MANIFEST_EXTENSION = '.manifest.json'
 
 type AppMode = 'setup' | 'ready' | 'recording' | 'processing'
 type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
@@ -108,6 +110,8 @@ if (!app) {
 const root = app
 
 render()
+registerFileLaunchConsumer()
+registerServiceWorker()
 void restoreSavedDirectoryOnLoad()
 
 function render() {
@@ -446,6 +450,66 @@ function bindEvents() {
   if (state.pipWindow) {
     renderPipWindowContent(state.pipWindow)
   }
+}
+
+function registerFileLaunchConsumer() {
+  if (!window.launchQueue) {
+    return
+  }
+
+  window.launchQueue.setConsumer((params) => {
+    const manifestHandle = params.files.find((file) => isRecordingManifestFileName(file.name))
+    if (!manifestHandle) {
+      return
+    }
+
+    void openLaunchedRecordingManifest(manifestHandle)
+  })
+}
+
+async function openLaunchedRecordingManifest(handle: FileSystemFileHandle) {
+  clearMessages()
+
+  try {
+    const manifest = JSON.parse(await (await handle.getFile()).text()) as RecordingManifest
+    upsertRecordingManifest(manifest)
+    state.selectedRecordingId = manifest.id
+    state.includeCamera = Boolean(manifest.cameraFile)
+
+    if (!state.directory) {
+      setMode('setup')
+      setStatus(`Opened ${handle.name}. Select its recording folder to process the media files.`)
+      return
+    }
+
+    setMode('processing')
+    setStatus(`Opened ${handle.name}.`)
+    await requestPreview()
+  } catch (error) {
+    setError(error instanceof Error ? error.message : `Could not open ${handle.name}.`)
+  }
+}
+
+function upsertRecordingManifest(manifest: RecordingManifest) {
+  const existingIndex = state.recordings.findIndex((recording) => recording.id === manifest.id)
+  if (existingIndex >= 0) {
+    state.recordings[existingIndex] = manifest
+    return
+  }
+
+  state.recordings = [manifest, ...state.recordings].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) {
+    return
+  }
+
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
+      console.warn('Service worker registration failed:', error)
+    })
+  })
 }
 
 async function chooseFolder() {
@@ -812,7 +876,8 @@ async function deleteRecording(id: string) {
   clearMessages()
 
   const filesToDelete = [
-    `${id}.manifest.json`,
+    getRecordingManifestFileName(id),
+    `${id}${LEGACY_RECORDING_MANIFEST_EXTENSION}`,
     recording.screenFile,
     recording.cameraFile,
     recording.processedFile,
@@ -845,7 +910,7 @@ async function refreshRecordings() {
   const manifests: RecordingManifest[] = []
 
   for await (const [, handle] of state.directory.entries()) {
-    if (handle.kind === 'file' && handle.name.endsWith('.manifest.json')) {
+    if (handle.kind === 'file' && isRecordingManifestFileName(handle.name)) {
       try {
         const file = await handle.getFile()
         manifests.push(JSON.parse(await file.text()) as RecordingManifest)
@@ -1070,10 +1135,18 @@ async function writeManifest(manifest: RecordingManifest) {
     throw new Error('No recording folder selected.')
   }
 
-  const handle = await state.directory.getFileHandle(`${manifest.id}.manifest.json`, { create: true })
+  const handle = await state.directory.getFileHandle(getRecordingManifestFileName(manifest.id), { create: true })
   const writable = await handle.createWritable()
   await writable.write(JSON.stringify(manifest, null, 2))
   await writable.close()
+}
+
+function getRecordingManifestFileName(id: string) {
+  return `${id}${RECORDING_MANIFEST_EXTENSION}`
+}
+
+function isRecordingManifestFileName(name: string) {
+  return name.endsWith(RECORDING_MANIFEST_EXTENSION) || name.endsWith(LEGACY_RECORDING_MANIFEST_EXTENSION)
 }
 
 function getSelectedRecording() {
