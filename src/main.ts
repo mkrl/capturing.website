@@ -47,6 +47,10 @@ type RecordingManifest = {
   }
 }
 
+type RecordingListItem = RecordingManifest & {
+  totalSize: number
+}
+
 type FormatDef = { label: string; extension: string; videoCodec: string; audioCodec: string | null }
 
 const finalFormats: Record<FinalFormat, FormatDef> = {
@@ -129,7 +133,7 @@ const state = {
   preparedCapture: undefined as PreparedCapture | undefined,
   recording: undefined as ActiveRecording | undefined,
   pipWindow: null as Window | null,
-  recordings: [] as RecordingManifest[],
+  recordings: [] as RecordingListItem[],
   selectedRecordingId: '',
   selectedCorner: 'bottom-right' as Corner,
   selectedFormat: 'mp4-avc' as FinalFormat,
@@ -449,7 +453,7 @@ function renderRecordings() {
             <article class="recording-card ${state.selectedRecordingId === recording.id ? 'selected' : ''}">
               <div>
                 <strong>${recording.id}</strong>
-                <span>${recording.status}${recording.cameraFile ? ' · camera captured' : ''}${recording.microphone ? ' · microphone captured' : ''}</span>
+                <span>${recording.status} · ${formatFileSize(recording.totalSize)}${recording.cameraFile ? ' · camera captured' : ''}${recording.microphone ? ' · microphone captured' : ''}</span>
               </div>
               <div class="recording-card-actions">
                 <button class="secondary select-recording" data-recording-id="${recording.id}">Process</button>
@@ -564,12 +568,17 @@ async function openLaunchedRecordingManifest(handle: FileSystemFileHandle) {
 
 function upsertRecordingManifest(manifest: RecordingManifest) {
   const existingIndex = state.recordings.findIndex((recording) => recording.id === manifest.id)
+  const item: RecordingListItem = {
+    ...manifest,
+    totalSize: existingIndex >= 0 ? state.recordings[existingIndex].totalSize : 0,
+  }
+
   if (existingIndex >= 0) {
-    state.recordings[existingIndex] = manifest
+    state.recordings[existingIndex] = item
     return
   }
 
-  state.recordings = [manifest, ...state.recordings].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  state.recordings = [item, ...state.recordings].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 function registerServiceWorker() {
@@ -1234,24 +1243,68 @@ async function refreshRecordings() {
     return
   }
 
-  const manifests: RecordingManifest[] = []
+  const manifestFiles: Array<{ fileName: string; manifest: RecordingManifest }> = []
+  const fileSizes = new Map<string, number>()
 
-  for await (const [, handle] of state.directory.entries()) {
-    if (handle.kind === 'file' && isRecordingManifestFileName(handle.name)) {
+  for await (const [name, handle] of state.directory.entries()) {
+    if (handle.kind === 'file') {
       try {
         const file = await handle.getFile()
-        manifests.push(JSON.parse(await file.text()) as RecordingManifest)
+        fileSizes.set(name, file.size)
+
+        if (isRecordingManifestFileName(name)) {
+          const manifest = JSON.parse(await file.text()) as RecordingManifest
+          manifestFiles.push({ fileName: name, manifest })
+        }
       } catch {
         setError(`Could not read ${handle.name}.`)
       }
     }
   }
 
+  const manifests = manifestFiles.map(({ fileName, manifest }) => ({
+    ...manifest,
+    totalSize: getRecordingTotalSize(manifest, fileSizes, fileName),
+  }))
+
   state.recordings = manifests.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (!state.selectedRecordingId && state.recordings[0]) {
     state.selectedRecordingId = state.recordings[0].id
   }
   render()
+}
+
+function getRecordingTotalSize(manifest: RecordingManifest, fileSizes: Map<string, number>, manifestFileName: string) {
+  const fileNames = new Set([
+    manifestFileName,
+    manifest.screenFile,
+    manifest.cameraFile,
+    manifest.processedFile,
+  ].filter(Boolean) as string[])
+
+  let totalSize = 0
+  for (const name of fileNames) {
+    totalSize += fileSizes.get(name) ?? 0
+  }
+
+  return totalSize
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let unitIndex = 0
+
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+
+  return `${value >= 10 ? value.toFixed(1) : value.toFixed(2)} ${units[unitIndex]}`
 }
 
 async function requestPreview() {
