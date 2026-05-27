@@ -22,7 +22,20 @@ import {
 } from 'mediabunny'
 
 type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
-type FinalFormat = 'mp4-avc' | 'webm-vp9' | 'webm-vp8' | 'mkv-avc' | 'ivf-vp8'
+type FinalFormat =
+  | 'mp4-avc'
+  | 'mp4-avc-opus'
+  | 'mp4-hevc'
+  | 'mp4-hevc-opus'
+  | 'mp4-av1'
+  | 'mp4-av1-opus'
+  | 'webm-av1'
+  | 'webm-vp9'
+  | 'webm-vp8'
+  | 'mkv-avc'
+  | 'mkv-hevc'
+  | 'mkv-av1'
+  | 'ivf-vp8'
 type MediabunnyFormat = Exclude<FinalFormat, 'ivf-vp8'>
 
 type PreviewMessage = {
@@ -304,7 +317,7 @@ async function addAudioSamples(source: AudioSampleSource, samples: AudioSample[]
 }
 
 function getAudioCodecForFormat(outputFormat: MediabunnyFormat): AudioCodec {
-  return outputFormat === 'mp4-avc' ? 'aac' : 'opus'
+  return outputFormat === 'mp4-avc' || outputFormat === 'mp4-hevc' || outputFormat === 'mp4-av1' ? 'aac' : 'opus'
 }
 
 function estimateBitrate(width: number, height: number, frameRate: number) {
@@ -319,12 +332,32 @@ function createMediabunnyOutputFormat(outputFormat: MediabunnyFormat): {
   format: OutputFormat
   codec: VideoCodec
 } {
-  if (outputFormat === 'mp4-avc') {
+  if (outputFormat === 'mp4-avc' || outputFormat === 'mp4-avc-opus') {
     return { format: new Mp4OutputFormat(), codec: 'avc' }
+  }
+
+  if (outputFormat === 'mp4-hevc' || outputFormat === 'mp4-hevc-opus') {
+    return { format: new Mp4OutputFormat(), codec: 'hevc' }
+  }
+
+  if (outputFormat === 'mp4-av1' || outputFormat === 'mp4-av1-opus') {
+    return { format: new Mp4OutputFormat(), codec: 'av1' }
   }
 
   if (outputFormat === 'mkv-avc') {
     return { format: new MkvOutputFormat(), codec: 'avc' }
+  }
+
+  if (outputFormat === 'mkv-hevc') {
+    return { format: new MkvOutputFormat(), codec: 'hevc' }
+  }
+
+  if (outputFormat === 'mkv-av1') {
+    return { format: new MkvOutputFormat(), codec: 'av1' }
+  }
+
+  if (outputFormat === 'webm-av1') {
+    return { format: new WebMOutputFormat(), codec: 'av1' }
   }
 
   if (outputFormat === 'webm-vp9') {
