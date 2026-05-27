@@ -33,12 +33,14 @@ type RecordingManifest = {
   }
 }
 
-const finalFormats: Record<FinalFormat, { label: string; extension: string }> = {
-  'mp4-avc': { label: 'MP4 · H.264', extension: 'mp4' },
-  'webm-vp9': { label: 'WebM · VP9', extension: 'webm' },
-  'webm-vp8': { label: 'WebM · VP8', extension: 'webm' },
-  'mkv-avc': { label: 'MKV · H.264', extension: 'mkv' },
-  'ivf-vp8': { label: 'IVF · VP8 fallback', extension: 'ivf' },
+type FormatDef = { label: string; extension: string; videoCodec: string; audioCodec: string | null }
+
+const finalFormats: Record<FinalFormat, FormatDef> = {
+  'mp4-avc': { label: 'MP4 · H.264', extension: 'mp4', videoCodec: 'avc1.42002a', audioCodec: 'mp4a.40.2' },
+  'webm-vp9': { label: 'WebM · VP9', extension: 'webm', videoCodec: 'vp09.00.50.08', audioCodec: 'opus' },
+  'webm-vp8': { label: 'WebM · VP8', extension: 'webm', videoCodec: 'vp8', audioCodec: 'opus' },
+  'mkv-avc': { label: 'MKV · H.264', extension: 'mkv', videoCodec: 'avc1.42002a', audioCodec: 'opus' },
+  'ivf-vp8': { label: 'IVF · VP8 (no audio)', extension: 'ivf', videoCodec: 'vp8', audioCodec: null },
 }
 
 type RecorderMessage =
@@ -106,10 +108,12 @@ const state = {
   preparedCapture: undefined as PreparedCapture | undefined,
   recording: undefined as ActiveRecording | undefined,
   pipWindow: null as Window | null,
+  useFloatingRecorderFallback: false,
   recordings: [] as RecordingManifest[],
   selectedRecordingId: '',
   selectedCorner: 'bottom-right' as Corner,
   selectedFormat: 'mp4-avc' as FinalFormat,
+  supportedFormats: new Set<FinalFormat>(),
   includeCamera: true,
   status: 'Checking saved folder permission...',
   error: '',
@@ -128,6 +132,7 @@ render()
 registerFileLaunchConsumer()
 registerServiceWorker()
 void restoreSavedDirectoryOnLoad()
+void detectSupportedFormats()
 
 function render() {
   root.innerHTML = `
@@ -165,9 +170,12 @@ function render() {
 }
 
 function renderFloatingRecorder() {
-  // Content lives in the Document PiP window; nothing to inject inline.
-  // Shown as CSS-fixed fallback when PiP API is unavailable (see openPipWindow).
-  if (state.pipWindow || 'documentPictureInPicture' in window) {
+  if (state.pipWindow) {
+    return ''
+  }
+
+  // If the API exists but requestWindow() fails, keep showing the inline fallback.
+  if ('documentPictureInPicture' in window && !state.useFloatingRecorderFallback) {
     return ''
   }
 
@@ -209,17 +217,15 @@ function getStorageDisplayName(kind: StorageKind, handle: FileSystemDirectoryHan
   return kind === 'opfs' ? 'Browser private storage' : handle.name
 }
 
-async function openPipWindow() {
+async function openPipWindowEarly(): Promise<Window | null> {
   if (!('documentPictureInPicture' in window)) {
-    // Fallback: just re-render — the CSS fixed overlay will show
-    render()
-    return
+    state.useFloatingRecorderFallback = true
+    return null
   }
 
   try {
     const pip = await window.documentPictureInPicture.requestWindow({ width: 300, height: 300, preferInitialWindowPlacement: true })
 
-    // Copy all app stylesheets into the pip document
     const allCSS = [...document.styleSheets]
       .map((sheet) => {
         try {
@@ -234,12 +240,12 @@ async function openPipWindow() {
     style.textContent = allCSS
     pip.document.head.appendChild(style)
 
-    // Add a root container for our content
     const container = pip.document.createElement('div')
     container.id = 'pip-root'
     pip.document.body.appendChild(container)
 
     state.pipWindow = pip
+    state.useFloatingRecorderFallback = false
 
     pip.onpagehide = () => {
       state.pipWindow = null
@@ -251,10 +257,24 @@ async function openPipWindow() {
     }
 
     renderPipWindowContent(pip)
+    return pip
   } catch (error) {
-    // PiP was denied or failed — fall back to the inline overlay
+    state.useFloatingRecorderFallback = true
+    console.warn('Document PiP failed (will use inline fallback):', error)
+    return null
+  }
+}
+
+/**
+ * Called after media streams are ready. Opens the PiP window (if supported and
+ * the browser still has user activation at this point) or falls back to the CSS
+ * overlay. The PiP failure is always silent — Firefox and Safari will use the overlay.
+ */
+async function finalizePipWindow() {
+  const pip = await openPipWindowEarly()
+  if (!pip) {
+    // Not supported or activation expired — CSS overlay will show
     render()
-    console.warn('Document PiP failed:', error)
   }
 }
 
@@ -363,7 +383,8 @@ function renderMode() {
           <label class="field">
             <span>Final format</span>
             <select id="final-format">
-              ${Object.entries(finalFormats)
+              ${(Object.entries(finalFormats) as [FinalFormat, FormatDef][])
+                .filter(([key]) => state.supportedFormats.size === 0 || state.supportedFormats.has(key))
                 .map(
                   ([value, format]) => `
                     <option value="${value}" ${state.selectedFormat === value ? 'selected' : ''}>${format.label}</option>
@@ -792,11 +813,12 @@ async function prepareRecording() {
     )
 
     setStatus('Screen shared. Use the floating record button to start recording.')
-    await openPipWindow()
+    finalizePipWindow()
   } catch (error) {
     screenStream?.getTracks().forEach((track) => track.stop())
     cameraStream?.getTracks().forEach((track) => track.stop())
     microphoneStream?.getTracks().forEach((track) => track.stop())
+    closePipWindow()
     setError(error instanceof Error ? error.message : 'Unable to prepare recording.')
   }
 }
@@ -1603,6 +1625,53 @@ function supportsOPFS() {
   return 'storage' in navigator && 'getDirectory' in navigator.storage
 }
 
+async function detectSupportedFormats() {
+  if (!('VideoEncoder' in window) || !('AudioEncoder' in window)) {
+    // No WebCodecs at all — show everything and let processing surface the real error
+    for (const key of Object.keys(finalFormats) as FinalFormat[]) {
+      state.supportedFormats.add(key)
+    }
+    return
+  }
+
+  const checks = Object.entries(finalFormats) as [FinalFormat, FormatDef][]
+  await Promise.all(
+    checks.map(async ([key, def]) => {
+      try {
+        const videoResult = await VideoEncoder.isConfigSupported({
+          codec: def.videoCodec,
+          width: 1280,
+          height: 720,
+        })
+        if (!videoResult.supported) return
+
+        if (def.audioCodec) {
+          const audioResult = await AudioEncoder.isConfigSupported({
+            codec: def.audioCodec,
+            sampleRate: 48000,
+            numberOfChannels: 2,
+          })
+          if (!audioResult.supported) return
+        }
+
+        state.supportedFormats.add(key)
+      } catch {
+        // unsupported — skip
+      }
+    }),
+  )
+
+  // Ensure the default selected format is one we actually support
+  if (!state.supportedFormats.has(state.selectedFormat)) {
+    const fallback = (Object.keys(finalFormats) as FinalFormat[]).find((k) => state.supportedFormats.has(k))
+    if (fallback) {
+      state.selectedFormat = fallback
+    }
+  }
+
+  render()
+}
+
 function stopTracks() {
   state.recording?.screenStream.getTracks().forEach((track) => track.stop())
   state.recording?.cameraStream?.getTracks().forEach((track) => track.stop())
@@ -1614,6 +1683,7 @@ function cleanupPreparedCapture() {
   state.preparedCapture?.cameraStream?.getTracks().forEach((track) => track.stop())
   state.preparedCapture?.microphoneStream?.getTracks().forEach((track) => track.stop())
   state.preparedCapture = undefined
+  state.useFloatingRecorderFallback = false
   closePipWindow()
   render()
 }

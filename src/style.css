@@ -471,7 +471,7 @@ h2 {
   position: relative;
   z-index: 20;
   display: grid;
-  place-items: end center;
+  place-items: end left;
   width: 300px;
   aspect-ratio: 1;
   overflow: hidden;
