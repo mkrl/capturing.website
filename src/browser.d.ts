@@ -52,6 +52,10 @@ interface LaunchParams {
   readonly files: FileSystemFileHandle[]
 }
 
+interface Storage {
+  getDirectory(): Promise<FileSystemDirectoryHandle>
+}
+
 declare const MediaStreamTrackProcessor: {
   new (init: { track: MediaStreamTrack & { kind: 'audio' } }): {
     readonly readable: ReadableStream<AudioData>

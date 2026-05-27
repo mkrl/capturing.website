@@ -233,6 +233,34 @@ h2 {
   min-width: 220px;
 }
 
+.storage-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+}
+
+.storage-options-opfs-only {
+  align-items: center;
+  flex-direction: column;
+}
+
+.storage-options .primary,
+.storage-options .secondary {
+  min-width: 240px;
+}
+
+.storage-hint {
+  max-width: 520px;
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.storage-switch-actions {
+  display: grid;
+  justify-items: start;
+}
+
 .controls h2,
 .section-heading h2,
 .processing-grid h2,
@@ -440,12 +468,23 @@ h2 {
 }
 
 .floating-recorder {
+  position: relative;
   z-index: 20;
   display: grid;
-  place-items: end left;
+  place-items: end center;
   width: 300px;
   aspect-ratio: 1;
   overflow: hidden;
+  background: #111111;
+  border: 3px solid var(--text);
+}
+
+#floating-recorder-fallback {
+  position: fixed;
+  right: clamp(16px, 3vw, 28px);
+  bottom: clamp(16px, 3vw, 28px);
+  width: min(300px, calc(100vw - 32px));
+  box-shadow: 10px 10px 0 var(--text);
 }
 
 .floating-recorder video,
@@ -481,6 +520,7 @@ h2 {
   background: #ffffff;
   border: 4px solid var(--text);
   border-radius: 50%;
+  box-shadow: 0 0 0 2px #ffffff;
 }
 
 .record-toggle span {
@@ -495,6 +535,12 @@ h2 {
   width: 26px;
   height: 26px;
   border-radius: 5px;
+}
+
+@supports ((-webkit-backdrop-filter: blur(0)) or (backdrop-filter: blur(0))) {
+  #floating-recorder-fallback {
+    background: color-mix(in srgb, #111111 92%, transparent);
+  }
 }
 
 .corner-grid {

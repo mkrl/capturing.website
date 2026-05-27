@@ -9,6 +9,7 @@ const LEGACY_RECORDING_MANIFEST_EXTENSION = '.manifest.json'
 type AppMode = 'setup' | 'ready' | 'recording' | 'processing'
 type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 type FinalFormat = 'mp4-avc' | 'webm-vp9' | 'webm-vp8' | 'mkv-avc' | 'ivf-vp8'
+type StorageKind = 'local' | 'opfs'
 
 type RecordingStatus = 'recording' | 'finished' | 'processed'
 
@@ -54,12 +55,25 @@ type ProcessorMessage =
 type ActiveRecording = {
   id: string
   manifest: RecordingManifest
-  worker: Worker
+  pipeline: 'webcodecs' | 'mediarecorder'
+  worker?: Worker
   screenStream: MediaStream
   cameraStream?: MediaStream
   microphoneStream?: MediaStream
   readers: Array<ReadableStreamDefaultReader<VideoFrame> | ReadableStreamDefaultReader<AudioData>>
+  fallbackPumps?: RecordingPump[]
+  mediaRecorders?: MediaRecorderFileWriter[]
   startedAt: number
+}
+
+type RecordingPump = {
+  stop(): void
+}
+
+type MediaRecorderFileWriter = {
+  recorder: MediaRecorder
+  writable: FileSystemWritableFileStream
+  pending: Promise<void>
 }
 
 type PreparedCapture = {
@@ -84,6 +98,7 @@ const state = {
   mode: 'setup' as AppMode,
   directory: undefined as FileSystemDirectoryHandle | undefined,
   directoryName: '',
+  storageKind: undefined as StorageKind | undefined,
   savedDirectory: undefined as FileSystemDirectoryHandle | undefined,
   cameraEnabled: true,
   cameraPreview: true,
@@ -125,9 +140,9 @@ function render() {
         </div>
         <section class="status-panel" aria-live="polite">
           <div>
-            <span class="label">Folder</span>
+            <span class="label">Storage</span>
             <strong>${state.directoryName || 'Not selected'}</strong>
-            ${state.directory ? '<button id="choose-folder" class="text-button" type="button">Select another folder</button>' : ''}
+            ${renderStorageSwitchActions()}
           </div>
           <div>
             <span class="label">Status</span>
@@ -155,6 +170,11 @@ function renderFloatingRecorder() {
   if (state.pipWindow || 'documentPictureInPicture' in window) {
     return ''
   }
+
+  if (!state.preparedCapture && !state.recording) {
+    return ''
+  }
+
   const isRecording = Boolean(state.recording)
   return `
     <div class="floating-recorder ${isRecording ? 'is-recording' : ''}" id="floating-recorder-fallback">
@@ -166,6 +186,27 @@ function renderFloatingRecorder() {
       </button>
     </div>
   `
+}
+
+function renderStorageSwitchActions() {
+  if (!state.directory) {
+    return ''
+  }
+
+  const actions = [
+    supportsLocalFileSystem()
+      ? '<button id="choose-folder" class="text-button" type="button">Select local folder</button>'
+      : '',
+    state.storageKind !== 'opfs' && supportsOPFS()
+      ? '<button id="choose-opfs" class="text-button" type="button">Use browser private storage</button>'
+      : '',
+  ].filter(Boolean)
+
+  return actions.length ? `<div class="storage-switch-actions">${actions.join('')}</div>` : ''
+}
+
+function getStorageDisplayName(kind: StorageKind, handle: FileSystemDirectoryHandle) {
+  return kind === 'opfs' ? 'Browser private storage' : handle.name
 }
 
 async function openPipWindow() {
@@ -258,16 +299,30 @@ function closePipWindow() {
 
 function renderMode() {
   if (state.mode === 'setup') {
+    const localFileSystemSupported = supportsLocalFileSystem()
+    const opfsSupported = supportsOPFS()
+
     return `
       <section class="panel action-panel">
         <h2>Start with storage permission</h2>
         <p>The app stores screen and camera tracks as separate compressed append-only WebM files plus a manifest. Reopen the same folder later to process interrupted recordings.</p>
         ${
+          localFileSystemSupported
+            ? `<div class="storage-options">
+                <button id="choose-folder" class="primary">Choose local recording folder</button>
+                <button id="choose-opfs" class="secondary" ${opfsSupported ? '' : 'disabled'}>Use browser private storage</button>
+              </div>`
+            : `<div class="storage-options storage-options-opfs-only">
+                <button id="choose-opfs" class="primary" ${opfsSupported ? '' : 'disabled'}>Use browser private storage</button>
+                <p class="storage-hint">Local folder access is not supported in this browser, so recordings will be stored in this site's private browser storage.</p>
+              </div>`
+        }
+        ${
           state.savedDirectory
             ? `<button id="restore-folder" class="primary" type="button">Use last folder <em>${state.savedDirectory.name}</em></button>`
             : ''
         }
-        <button id="choose-folder" class="primary">Choose recording folder</button>
+        ${opfsSupported ? '' : '<p class="storage-hint">This browser does not support OPFS storage either.</p>'}
       </section>
     `
   }
@@ -383,6 +438,7 @@ function renderRecordings() {
 
 function bindEvents() {
   document.querySelector<HTMLButtonElement>('#choose-folder')?.addEventListener('click', chooseFolder)
+  document.querySelector<HTMLButtonElement>('#choose-opfs')?.addEventListener('click', chooseOPFSStorage)
   document.querySelector<HTMLButtonElement>('#restore-folder')?.addEventListener('click', restoreSavedDirectory)
   document.querySelector<HTMLButtonElement>('#start-recording')?.addEventListener('click', prepareRecording)
   document.querySelector<HTMLButtonElement>('#stop-recording')?.addEventListener('click', stopRecording)
@@ -515,8 +571,8 @@ function registerServiceWorker() {
 async function chooseFolder() {
   clearMessages()
 
-  if (!('showDirectoryPicker' in window)) {
-    setError('This browser does not support the File System Access API. Use Chromium or Edge.')
+  if (!supportsLocalFileSystem()) {
+    setError('This browser does not support local folder access. Use browser private storage instead.')
     return
   }
 
@@ -531,9 +587,29 @@ async function chooseFolder() {
       console.warn(error)
     }
 
-    await applyDirectoryHandle(handle, status)
+    await applyDirectoryHandle(handle, 'local', status)
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Folder access was not granted.')
+  }
+}
+
+async function chooseOPFSStorage() {
+  clearMessages()
+
+  if (!supportsOPFS()) {
+    setError('This browser does not support Origin Private File System storage.')
+    return
+  }
+
+  try {
+    const handle = await navigator.storage.getDirectory()
+    await applyDirectoryHandle(
+      handle,
+      'opfs',
+      'Using browser private storage. Recordings are stored privately for this site.',
+    )
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Could not open browser private storage.')
   }
 }
 
@@ -543,17 +619,17 @@ async function restoreSavedDirectoryOnLoad() {
     state.savedDirectory = handle
 
     if (!handle) {
-      setStatus('Choose a folder to begin. Browser security requires this to be a user action.')
+      setStatus('Choose local folder access or browser private storage to begin.')
       return
     }
 
     const permission = await handle.queryPermission({ mode: 'readwrite' })
     if (permission === 'granted') {
-      await applyDirectoryHandle(handle, 'Restored saved folder permission. Ready to record or process existing captures.')
+      await applyDirectoryHandle(handle, 'local', 'Restored saved folder permission. Ready to record or process existing captures.')
       return
     }
 
-    setStatus('Use the last folder to continue, or choose a new recording folder.')
+    setStatus('Use the last folder to continue, choose a new local folder, or use browser private storage.')
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Could not check saved folder permission.')
   }
@@ -574,16 +650,19 @@ async function restoreSavedDirectory() {
       return
     }
 
-    await applyDirectoryHandle(state.savedDirectory, 'Restored saved folder permission. Ready to record or process existing captures.')
+    await applyDirectoryHandle(state.savedDirectory, 'local', 'Restored saved folder permission. Ready to record or process existing captures.')
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Could not restore saved folder permission.')
   }
 }
 
-async function applyDirectoryHandle(handle: FileSystemDirectoryHandle, status: string) {
+async function applyDirectoryHandle(handle: FileSystemDirectoryHandle, kind: StorageKind, status: string) {
   state.directory = handle
-  state.directoryName = handle.name
-  state.savedDirectory = handle
+  state.directoryName = getStorageDisplayName(kind, handle)
+  state.storageKind = kind
+  if (kind === 'local') {
+    state.savedDirectory = handle
+  }
   await refreshRecordings()
   setMode('ready')
   setStatus(status)
@@ -647,7 +726,7 @@ async function prepareRecording() {
   }
 
   if (!supportsRecordingPipeline()) {
-    setError('This browser needs Screen Capture, MediaStreamTrackProcessor, WebCodecs, and File System Access support.')
+    setError('This browser needs Screen Capture plus either MediaStreamTrackProcessor/WebCodecs or MediaRecorder support.')
     return
   }
 
@@ -771,6 +850,16 @@ async function startRecording() {
 
     await writeManifest(manifest)
 
+    if (!supportsTrackProcessorPipeline() && supportsWebCodecsPipeline()) {
+      await startElementWebCodecsRecording(manifest, capture)
+      return
+    }
+
+    if (!supportsTrackProcessorPipeline()) {
+      await startMediaRecorderRecording(manifest, capture)
+      return
+    }
+
     const worker = new Worker(new URL('./recordingWorker.ts', import.meta.url), { type: 'module' })
     const screenFile = await state.directory.getFileHandle(manifest.screenFile, { create: true })
     const cameraFile = manifest.cameraFile ? await state.directory.getFileHandle(manifest.cameraFile, { create: true }) : undefined
@@ -816,6 +905,7 @@ async function startRecording() {
     state.recording = {
       id,
       manifest,
+      pipeline: 'webcodecs',
       worker,
       screenStream,
       cameraStream,
@@ -834,6 +924,201 @@ async function startRecording() {
   }
 }
 
+async function startElementWebCodecsRecording(manifest: RecordingManifest, capture: PreparedCapture) {
+  if (!state.directory) {
+    throw new Error('No recording folder selected.')
+  }
+
+  const {
+    screenStream,
+    cameraStream,
+    microphoneStream,
+    screenTrack,
+    cameraTrack,
+    microphoneTrack,
+  } = capture
+  const worker = new Worker(new URL('./recordingWorker.ts', import.meta.url), { type: 'module' })
+  const screenFile = await state.directory.getFileHandle(manifest.screenFile, { create: true })
+  const cameraFile = manifest.cameraFile ? await state.directory.getFileHandle(manifest.cameraFile, { create: true }) : undefined
+  const ready = waitForRecorder(worker)
+
+  worker.postMessage({
+    type: 'start',
+    streams: [
+      {
+        id: 'screen',
+        fileHandle: screenFile,
+        width: manifest.screen.width,
+        height: manifest.screen.height,
+        frameRate: manifest.screen.frameRate,
+        audio: microphoneTrack
+          ? {
+              sampleRate: microphoneTrack.getSettings().sampleRate || 48000,
+              numberOfChannels: microphoneTrack.getSettings().channelCount || 1,
+            }
+          : undefined,
+      },
+      ...(cameraFile && manifest.camera
+        ? [
+            {
+              id: 'camera',
+              fileHandle: cameraFile,
+              width: manifest.camera.width,
+              height: manifest.camera.height,
+              frameRate: manifest.camera.frameRate,
+            },
+          ]
+        : []),
+    ],
+  })
+
+  await ready
+
+  const fallbackPumps = [
+    await pipeVideoElementToWorker(screenTrack, worker, 'screen', manifest.screen.frameRate),
+    ...(cameraTrack && manifest.camera
+      ? [await pipeVideoElementToWorker(cameraTrack, worker, 'camera', manifest.camera.frameRate)]
+      : []),
+    ...(microphoneTrack ? [pipeAudioContextToWorker(microphoneTrack, worker, 'screen')] : []),
+  ]
+
+  state.recording = {
+    id: manifest.id,
+    manifest,
+    pipeline: 'webcodecs',
+    worker,
+    screenStream,
+    cameraStream,
+    microphoneStream,
+    readers: [],
+    fallbackPumps,
+    startedAt: performance.now(),
+  }
+  state.preparedCapture = undefined
+  screenTrack.addEventListener('ended', () => void stopRecording(), { once: true })
+  setMode('recording')
+  setStatus(`Recording ${manifest.id} with WebCodecs fallback.`)
+}
+
+async function startMediaRecorderRecording(manifest: RecordingManifest, capture: PreparedCapture) {
+  if (!state.directory) {
+    throw new Error('No recording folder selected.')
+  }
+
+  const { screenStream, cameraStream, microphoneStream, screenTrack } = capture
+  const screenFile = await state.directory.getFileHandle(manifest.screenFile, { create: true })
+  const screenWritable = await screenFile.createWritable({ keepExistingData: false })
+  const screenTracks = [
+    ...screenStream.getVideoTracks(),
+    ...(microphoneStream?.getAudioTracks() ?? []),
+  ]
+  const mediaRecorders = [
+    createMediaRecorderFileWriter(new MediaStream(screenTracks), screenWritable),
+  ]
+
+  if (cameraStream && manifest.cameraFile) {
+    const cameraFile = await state.directory.getFileHandle(manifest.cameraFile, { create: true })
+    const cameraWritable = await cameraFile.createWritable({ keepExistingData: false })
+    mediaRecorders.push(createMediaRecorderFileWriter(cameraStream, cameraWritable))
+  }
+
+  mediaRecorders.forEach((writer) => writer.recorder.start(1000))
+
+  state.recording = {
+    id: manifest.id,
+    manifest,
+    pipeline: 'mediarecorder',
+    screenStream,
+    cameraStream,
+    microphoneStream,
+    readers: [],
+    mediaRecorders,
+    startedAt: performance.now(),
+  }
+  state.preparedCapture = undefined
+  screenTrack.addEventListener('ended', () => void stopRecording(), { once: true })
+  setMode('recording')
+  setStatus(`Recording ${manifest.id} with MediaRecorder fallback.`)
+}
+
+function createMediaRecorderFileWriter(stream: MediaStream, writable: FileSystemWritableFileStream): MediaRecorderFileWriter {
+  const mimeType = getMediaRecorderMimeType()
+  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+  const writer: MediaRecorderFileWriter = {
+    recorder,
+    writable,
+    pending: Promise.resolve(),
+  }
+
+  recorder.addEventListener('dataavailable', (event) => {
+    if (!event.data.size) {
+      return
+    }
+
+    writer.pending = writer.pending.then(() => writable.write(event.data)).catch((error: unknown) => {
+      setError(error instanceof Error ? error.message : 'Could not write MediaRecorder chunk.')
+    })
+  })
+
+  return writer
+}
+
+async function stopMediaRecorderRecording(recording: ActiveRecording) {
+  const mediaRecorders = recording.mediaRecorders ?? []
+
+  try {
+    await Promise.all(mediaRecorders.map(stopMediaRecorderFileWriter))
+    stopTracks()
+
+    recording.manifest.status = 'finished'
+    await writeManifest(recording.manifest)
+    await refreshRecordings()
+    state.selectedRecordingId = recording.id
+    state.includeCamera = Boolean(recording.manifest.cameraFile)
+    state.recording = undefined
+    closePipWindow()
+    setMode('processing')
+    setStatus('Recording finalized with MediaRecorder fallback. Choose the camera placement and render the final composition.')
+    await requestPreview()
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Unable to finalize MediaRecorder recording.')
+  }
+}
+
+async function stopMediaRecorderFileWriter(writer: MediaRecorderFileWriter) {
+  await new Promise<void>((resolve, reject) => {
+    writer.recorder.addEventListener('stop', () => resolve(), { once: true })
+    writer.recorder.addEventListener(
+      'error',
+      (event) => reject(event instanceof ErrorEvent ? event.error : new Error('MediaRecorder failed.')),
+      { once: true },
+    )
+
+    if (writer.recorder.state === 'inactive') {
+      resolve()
+      return
+    }
+
+    writer.recorder.requestData()
+    writer.recorder.stop()
+  })
+
+  await writer.pending
+  await writer.writable.close()
+}
+
+function getMediaRecorderMimeType() {
+  const candidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ]
+
+  return candidates.find((mimeType) => MediaRecorder.isTypeSupported(mimeType)) ?? ''
+}
+
 async function stopRecording() {
   const recording = state.recording
 
@@ -844,10 +1129,19 @@ async function stopRecording() {
   state.status = 'Stopping encoders and finalizing files...'
   render()
 
+  if (recording.pipeline === 'mediarecorder') {
+    await stopMediaRecorderRecording(recording)
+    return
+  }
+
+  recording.fallbackPumps?.forEach((pump) => pump.stop())
   recording.readers.forEach((reader) => void reader.cancel())
   stopTracks()
 
   try {
+    if (!recording.worker) {
+      throw new Error('Recording worker is not available.')
+    }
     const stopped = waitForStop(recording.worker)
     recording.worker.postMessage({ type: 'stop' })
     await stopped
@@ -977,13 +1271,19 @@ async function processSelectedRecording() {
   setStatus('Rendering the final composition with WebCodecs...')
 
   const format = finalFormats[state.selectedFormat]
-  const outputFile = `${recording.id}.composited.${state.includeCamera ? state.selectedCorner : 'screen-only'}.${format.extension}`
+  const outputFileName = `${recording.id}.composited.${state.includeCamera ? state.selectedCorner : 'screen-only'}.${format.extension}`
   const worker = new Worker(new URL('./processingWorker.ts', import.meta.url), { type: 'module' })
+  const isOPFS = state.storageKind === 'opfs'
+
+  // In OPFS mode write to a temp file; we'll read it back and download when done.
+  const outputHandle = await state.directory.getFileHandle(
+    isOPFS ? `${outputFileName}.tmp` : outputFileName,
+    { create: true },
+  )
 
   try {
     const screenHandle = await state.directory.getFileHandle(recording.screenFile)
     const cameraHandle = recording.cameraFile ? await state.directory.getFileHandle(recording.cameraFile) : undefined
-    const outputHandle = await state.directory.getFileHandle(outputFile, { create: true })
 
     await new Promise<void>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent<ProcessorMessage>) => {
@@ -1013,16 +1313,42 @@ async function processSelectedRecording() {
       })
     })
 
-    recording.status = 'processed'
-    recording.processedFile = outputFile
-    await writeManifest(recording)
-    await refreshRecordings()
-    setStatus(`Saved ${outputFile}.`)
+    if (isOPFS) {
+      // Download the rendered file and remove the temp entry from OPFS.
+      setStatus('Downloading rendered file…')
+      const file = await outputHandle.getFile()
+      const mimeType = format.extension === 'mp4' ? 'video/mp4'
+        : format.extension === 'mkv' ? 'video/x-matroska'
+        : 'video/webm'
+      downloadBlob(new Blob([await file.arrayBuffer()], { type: mimeType }), outputFileName)
+      try {
+        await state.directory.removeEntry(`${outputFileName}.tmp`)
+      } catch {
+        // Best-effort cleanup
+      }
+      setStatus(`Downloaded ${outputFileName}.`)
+    } else {
+      recording.status = 'processed'
+      recording.processedFile = outputFileName
+      await writeManifest(recording)
+      await refreshRecordings()
+      setStatus(`Saved ${outputFileName}.`)
+    }
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to process recording.')
   } finally {
     setProcessingProgress(0)
   }
+}
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName
+  a.click()
+  // Revoke after a short delay to let the download begin
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 function drawPreviewBitmap(bitmap: ImageBitmap) {
@@ -1055,6 +1381,88 @@ function setProcessingProgress(value: number) {
 
   meter.classList.toggle('is-active', value > 0)
   meterValue.style.width = `${Math.round(value * 100)}%`
+}
+
+async function pipeVideoElementToWorker(
+  track: MediaStreamTrack,
+  worker: Worker,
+  streamId: string,
+  frameRate: number,
+): Promise<RecordingPump> {
+  const video = document.createElement('video')
+  video.muted = true
+  video.playsInline = true
+  video.srcObject = new MediaStream([track])
+  await video.play()
+
+  const startedAt = performance.now()
+  const interval = window.setInterval(() => {
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      return
+    }
+
+    try {
+      const frame = new VideoFrame(video, {
+        timestamp: Math.round((performance.now() - startedAt) * 1000),
+      })
+      worker.postMessage({ type: 'frame', streamId, frame }, [frame])
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not capture a video frame.')
+    }
+  }, 1000 / frameRate)
+
+  return {
+    stop() {
+      window.clearInterval(interval)
+      video.pause()
+      video.srcObject = null
+    },
+  }
+}
+
+function pipeAudioContextToWorker(track: MediaStreamTrack, worker: Worker, streamId: string): RecordingPump {
+  const settings = track.getSettings()
+  const audioContext = new AudioContext({ sampleRate: settings.sampleRate || 48000 })
+  const channels = settings.channelCount || 1
+  const source = audioContext.createMediaStreamSource(new MediaStream([track]))
+  const processor = audioContext.createScriptProcessor(4096, channels, channels)
+  const mutedOutput = audioContext.createGain()
+  const startedAt = performance.now()
+
+  mutedOutput.gain.value = 0
+  source.connect(processor)
+  processor.connect(mutedOutput)
+  mutedOutput.connect(audioContext.destination)
+
+  processor.onaudioprocess = (event) => {
+    const input = event.inputBuffer
+    const frames = input.length
+    const data = new Float32Array(frames * channels)
+
+    for (let channel = 0; channel < channels; channel += 1) {
+      data.set(input.getChannelData(channel), channel * frames)
+    }
+
+    const audioData = new AudioData({
+      format: 'f32-planar',
+      sampleRate: input.sampleRate,
+      numberOfFrames: frames,
+      numberOfChannels: channels,
+      timestamp: Math.round((performance.now() - startedAt) * 1000),
+      data,
+    })
+
+    worker.postMessage({ type: 'audio', streamId, audioData }, [audioData])
+  }
+
+  return {
+    stop() {
+      processor.disconnect()
+      source.disconnect()
+      mutedOutput.disconnect()
+      void audioContext.close()
+    },
+  }
 }
 
 function pipeTrackToWorker(track: MediaStreamTrack, worker: Worker, streamId: string) {
@@ -1167,10 +1575,32 @@ function supportsRecordingPipeline() {
   return (
     'mediaDevices' in navigator &&
     'getDisplayMedia' in navigator.mediaDevices &&
-    'MediaStreamTrackProcessor' in window &&
-    'VideoEncoder' in window &&
-    'VideoFrame' in window
+    (supportsWebCodecsPipeline() || supportsMediaRecorderPipeline())
   )
+}
+
+function supportsTrackProcessorPipeline() {
+  return 'MediaStreamTrackProcessor' in window && supportsWebCodecsPipeline()
+}
+
+function supportsWebCodecsPipeline() {
+  return (
+    'VideoEncoder' in window &&
+    'VideoFrame' in window &&
+    'AudioData' in window
+  )
+}
+
+function supportsMediaRecorderPipeline() {
+  return 'MediaRecorder' in window && getMediaRecorderMimeType() !== ''
+}
+
+function supportsLocalFileSystem() {
+  return 'showDirectoryPicker' in window
+}
+
+function supportsOPFS() {
+  return 'storage' in navigator && 'getDirectory' in navigator.storage
 }
 
 function stopTracks() {
