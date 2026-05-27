@@ -3,6 +3,7 @@ import './style.css'
 const DIRECTORY_DB_NAME = 'recorder-directory-permissions'
 const DIRECTORY_DB_STORE = 'handles'
 const LAST_DIRECTORY_KEY = 'last-directory'
+const LAST_STORAGE_KIND_KEY = 'recorder-last-storage-kind'
 const RECORDING_MANIFEST_EXTENSION = '.recordthing'
 const LEGACY_RECORDING_MANIFEST_EXTENSION = '.manifest.json'
 
@@ -611,6 +612,10 @@ async function chooseFolder() {
 async function chooseOPFSStorage() {
   clearMessages()
 
+  await applyOPFSStorage('Using browser private storage. Recordings are stored privately for this site.')
+}
+
+async function applyOPFSStorage(status: string) {
   if (!supportsOPFS()) {
     setError('This browser does not support Origin Private File System storage.')
     return
@@ -618,11 +623,7 @@ async function chooseOPFSStorage() {
 
   try {
     const handle = await navigator.storage.getDirectory()
-    await applyDirectoryHandle(
-      handle,
-      'opfs',
-      'Using browser private storage. Recordings are stored privately for this site.',
-    )
+    await applyDirectoryHandle(handle, 'opfs', status)
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Could not open browser private storage.')
   }
@@ -630,8 +631,14 @@ async function chooseOPFSStorage() {
 
 async function restoreSavedDirectoryOnLoad() {
   try {
-    const handle = await loadPersistedDirectoryHandle()
+    const lastStorageKind = loadPersistedStorageKind()
+    const handle = supportsLocalFileSystem() ? await loadPersistedDirectoryHandle() : undefined
     state.savedDirectory = handle
+
+    if (!supportsLocalFileSystem() && lastStorageKind === 'opfs') {
+      await applyOPFSStorage('Restored browser private storage. Ready to record or process existing captures.')
+      return
+    }
 
     if (!handle) {
       setStatus('Choose local folder access or browser private storage to begin.')
@@ -675,12 +682,22 @@ async function applyDirectoryHandle(handle: FileSystemDirectoryHandle, kind: Sto
   state.directory = handle
   state.directoryName = getStorageDisplayName(kind, handle)
   state.storageKind = kind
+  persistStorageKind(kind)
   if (kind === 'local') {
     state.savedDirectory = handle
   }
   await refreshRecordings()
   setMode('ready')
   setStatus(status)
+}
+
+function persistStorageKind(kind: StorageKind) {
+  localStorage.setItem(LAST_STORAGE_KIND_KEY, kind)
+}
+
+function loadPersistedStorageKind(): StorageKind | undefined {
+  const kind = localStorage.getItem(LAST_STORAGE_KIND_KEY)
+  return kind === 'local' || kind === 'opfs' ? kind : undefined
 }
 
 async function persistDirectoryHandle(handle: FileSystemDirectoryHandle) {
