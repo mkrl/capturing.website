@@ -169,7 +169,7 @@ async function processVideo(
     codec: 'vp8',
     width: screen.width,
     height: screen.height,
-    bitrate: Math.min(18_000_000, Math.max(1_500_000, screen.width * screen.height * screen.frameRate * 0.08)),
+    bitrate: estimateBitrate(screen.width, screen.height, screen.frameRate),
     framerate: screen.frameRate,
     latencyMode: 'quality',
   })
@@ -305,6 +305,14 @@ async function addAudioSamples(source: AudioSampleSource, samples: AudioSample[]
 
 function getAudioCodecForFormat(outputFormat: MediabunnyFormat): AudioCodec {
   return outputFormat === 'mp4-avc' ? 'aac' : 'opus'
+}
+
+function estimateBitrate(width: number, height: number, frameRate: number) {
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 1920
+  const safeHeight = Number.isFinite(height) && height > 0 ? height : 1080
+  const safeFrameRate = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 30
+
+  return Math.round(Math.min(18_000_000, Math.max(1_500_000, safeWidth * safeHeight * safeFrameRate * 0.08)))
 }
 
 function createMediabunnyOutputFormat(outputFormat: MediabunnyFormat): {

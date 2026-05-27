@@ -431,6 +431,20 @@ h2 {
   height: 100%;
 }
 
+.prepared-recorder-grid {
+  align-items: stretch;
+}
+
+.prepared-preview-panel {
+  display: grid;
+  min-height: 0;
+  place-items: center;
+}
+
+.mb {
+  margin-bottom: 16px;
+}
+
 .recording-dot {
   display: inline-flex;
   gap: 10px;
@@ -477,6 +491,12 @@ h2 {
   overflow: hidden;
   background: #111111;
   border: 3px solid var(--text);
+}
+
+.inline-recorder {
+  z-index: 1;
+  width: min(520px, 100%);
+  box-shadow: 10px 10px 0 var(--text);
 }
 
 #floating-recorder-fallback {

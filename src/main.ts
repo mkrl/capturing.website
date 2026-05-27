@@ -103,12 +103,10 @@ const state = {
   storageKind: undefined as StorageKind | undefined,
   savedDirectory: undefined as FileSystemDirectoryHandle | undefined,
   cameraEnabled: true,
-  cameraPreview: true,
   microphoneEnabled: true,
   preparedCapture: undefined as PreparedCapture | undefined,
   recording: undefined as ActiveRecording | undefined,
   pipWindow: null as Window | null,
-  useFloatingRecorderFallback: false,
   recordings: [] as RecordingManifest[],
   selectedRecordingId: '',
   selectedCorner: 'bottom-right' as Corner,
@@ -133,6 +131,7 @@ registerFileLaunchConsumer()
 registerServiceWorker()
 void restoreSavedDirectoryOnLoad()
 void detectSupportedFormats()
+void primeCameraAndMicrophonePermissions()
 
 function render() {
   root.innerHTML = `
@@ -162,38 +161,10 @@ function render() {
       <section class="workspace">
         ${renderMode()}
       </section>
-      ${renderFloatingRecorder()}
     </main>
   `
 
   bindEvents()
-}
-
-function renderFloatingRecorder() {
-  if (state.pipWindow) {
-    return ''
-  }
-
-  // If the API exists but requestWindow() fails, keep showing the inline fallback.
-  if ('documentPictureInPicture' in window && !state.useFloatingRecorderFallback) {
-    return ''
-  }
-
-  if (!state.preparedCapture && !state.recording) {
-    return ''
-  }
-
-  const isRecording = Boolean(state.recording)
-  return `
-    <div class="floating-recorder ${isRecording ? 'is-recording' : ''}" id="floating-recorder-fallback">
-      ${state.preparedCapture?.cameraStream || state.recording?.cameraStream
-        ? `<video id="floating-camera-preview" autoplay muted playsinline></video>`
-        : `<div class="floating-camera-placeholder">NO CAM</div>`}
-      <button class="record-toggle" id="floating-record-toggle" type="button">
-        <span></span>
-      </button>
-    </div>
-  `
 }
 
 function renderStorageSwitchActions() {
@@ -217,10 +188,9 @@ function getStorageDisplayName(kind: StorageKind, handle: FileSystemDirectoryHan
   return kind === 'opfs' ? 'Browser private storage' : handle.name
 }
 
-async function openPipWindowEarly(): Promise<Window | null> {
-  if (!('documentPictureInPicture' in window)) {
-    state.useFloatingRecorderFallback = true
-    return null
+async function openPipWindow() {
+  if (!supportsDocumentPictureInPicture() || state.pipWindow) {
+    return
   }
 
   try {
@@ -229,7 +199,7 @@ async function openPipWindowEarly(): Promise<Window | null> {
     const allCSS = [...document.styleSheets]
       .map((sheet) => {
         try {
-          return [...sheet.cssRules].map((r) => r.cssText).join('\n')
+          return [...sheet.cssRules].map((rule) => rule.cssText).join('\n')
         } catch {
           return ''
         }
@@ -245,56 +215,33 @@ async function openPipWindowEarly(): Promise<Window | null> {
     pip.document.body.appendChild(container)
 
     state.pipWindow = pip
-    state.useFloatingRecorderFallback = false
-
     pip.onpagehide = () => {
       state.pipWindow = null
-      if (state.recording) {
-        void stopRecording()
-      } else {
-        cleanupPreparedCapture()
-      }
+      render()
     }
 
-    renderPipWindowContent(pip)
-    return pip
-  } catch (error) {
-    state.useFloatingRecorderFallback = true
-    console.warn('Document PiP failed (will use inline fallback):', error)
-    return null
-  }
-}
-
-/**
- * Called after media streams are ready. Opens the PiP window (if supported and
- * the browser still has user activation at this point) or falls back to the CSS
- * overlay. The PiP failure is always silent — Firefox and Safari will use the overlay.
- */
-async function finalizePipWindow() {
-  const pip = await openPipWindowEarly()
-  if (!pip) {
-    // Not supported or activation expired — CSS overlay will show
+    renderPipWindowContent()
     render()
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Unable to open floating recorder window.')
   }
 }
 
-function renderPipWindowContent(pip: Window) {
-  const container = pip.document.getElementById('pip-root')
-  if (!container) return
+function renderPipWindowContent() {
+  const pip = state.pipWindow
+  const container = pip?.document.getElementById('pip-root')
+  if (!pip || !container) return
 
   const isRecording = Boolean(state.recording)
   const cameraStream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
 
-  container.innerHTML = `
-    <div class="floating-recorder ${isRecording ? 'is-recording' : ''}" style="position:relative;width:300px;height:300px;">
-      ${cameraStream
-        ? `<video id="pip-camera-video" autoplay muted playsinline></video>`
-        : `<div class="floating-camera-placeholder">NO CAM</div>`}
-      <button class="record-toggle" id="pip-record-toggle" type="button">
-        <span></span>
-      </button>
-    </div>
-  `
+  container.innerHTML = renderRecorderPreviewMarkup({
+    rootClass: 'floating-recorder',
+    videoId: 'pip-camera-video',
+    buttonId: 'pip-record-toggle',
+    isRecording,
+    hasCamera: Boolean(cameraStream),
+  })
 
   const video = pip.document.getElementById('pip-camera-video') as HTMLVideoElement | null
   if (video && cameraStream) {
@@ -315,6 +262,25 @@ function closePipWindow() {
     state.pipWindow.close()
     state.pipWindow = null
   }
+}
+
+function renderRecorderPreviewMarkup(options: {
+  rootClass: string
+  videoId: string
+  buttonId: string
+  isRecording: boolean
+  hasCamera: boolean
+}) {
+  return `
+    <div class="${options.rootClass} ${options.isRecording ? 'is-recording' : ''}">
+      ${options.hasCamera
+        ? `<video id="${options.videoId}" autoplay muted playsinline></video>`
+        : '<div class="floating-camera-placeholder">NO CAM</div>'}
+      <button class="record-toggle" id="${options.buttonId}" type="button" aria-label="${options.isRecording ? 'Stop recording' : 'Start recording'}">
+        <span></span>
+      </button>
+    </div>
+  `
 }
 
 function renderMode() {
@@ -348,12 +314,34 @@ function renderMode() {
   }
 
   if (state.mode === 'recording') {
+    const cameraStream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
+    const isRecording = Boolean(state.recording)
+
     return `
-      <section class="panel action-panel">
+      <section class="panel recorder-grid prepared-recorder-grid">
         <div>
-          <h2>Recording in progress</h2>
-          <p>Screen, camera, and microphone tracks are being encoded in a worker and flushed to disk. Use the floating controller to stop.</p>
-          <div class="recording-dot"><span></span> Live</div>
+          <h2>${isRecording ? 'Recording in progress' : 'Ready to record'}</h2>
+          <p>${
+            isRecording
+              ? 'Screen, camera, and microphone tracks are being encoded in a worker and flushed to disk.'
+              : 'Screen sharing is active. Use the record button below, or open the floating controls.'
+          }</p>
+          ${isRecording ? '<div class="recording-dot"><span></span> Live</div>' : ''}
+          ${!isRecording ? '<button id="reshare-screen" class="secondary mb" type="button">Reshare screen</button>' : ''}
+          ${supportsDocumentPictureInPicture()
+            ? `<button id="open-pip-controls" class="secondary" type="button" ${state.pipWindow ? 'disabled' : ''}>
+                ${state.pipWindow ? 'Floating controls open' : 'Open floating controls'}
+              </button>`
+            : ''}
+        </div>
+        <div class="prepared-preview-panel">
+          ${renderRecorderPreviewMarkup({
+            rootClass: 'floating-recorder inline-recorder',
+            videoId: 'inline-camera-preview',
+            buttonId: 'inline-record-toggle',
+            isRecording,
+            hasCamera: Boolean(cameraStream),
+          })}
         </div>
       </section>
     `
@@ -410,10 +398,6 @@ function renderMode() {
           Capture separate camera feed
         </label>
         <label class="check">
-          <input id="camera-preview-toggle" type="checkbox" ${state.cameraPreview ? 'checked' : ''}>
-          Show camera preview while recording
-        </label>
-        <label class="check">
           <input id="microphone-enabled" type="checkbox" ${state.microphoneEnabled ? 'checked' : ''}>
           Record microphone voiceover
         </label>
@@ -462,14 +446,20 @@ function bindEvents() {
   document.querySelector<HTMLButtonElement>('#choose-opfs')?.addEventListener('click', chooseOPFSStorage)
   document.querySelector<HTMLButtonElement>('#restore-folder')?.addEventListener('click', restoreSavedDirectory)
   document.querySelector<HTMLButtonElement>('#start-recording')?.addEventListener('click', prepareRecording)
+  document.querySelector<HTMLButtonElement>('#reshare-screen')?.addEventListener('click', prepareRecording)
   document.querySelector<HTMLButtonElement>('#stop-recording')?.addEventListener('click', stopRecording)
+  document.querySelector<HTMLButtonElement>('#open-pip-controls')?.addEventListener('click', () => void openPipWindow())
+  document.querySelector<HTMLButtonElement>('#inline-record-toggle')?.addEventListener('click', () => {
+    if (state.recording) {
+      void stopRecording()
+    } else {
+      void startRecording()
+    }
+  })
   document.querySelector<HTMLButtonElement>('#back-to-ready')?.addEventListener('click', () => setMode('ready'))
   document.querySelector<HTMLButtonElement>('#process-video')?.addEventListener('click', processSelectedRecording)
   document.querySelector<HTMLInputElement>('#camera-enabled')?.addEventListener('change', (event) => {
     state.cameraEnabled = (event.currentTarget as HTMLInputElement).checked
-  })
-  document.querySelector<HTMLInputElement>('#camera-preview-toggle')?.addEventListener('change', (event) => {
-    state.cameraPreview = (event.currentTarget as HTMLInputElement).checked
   })
   document.querySelector<HTMLInputElement>('#microphone-enabled')?.addEventListener('change', (event) => {
     state.microphoneEnabled = (event.currentTarget as HTMLInputElement).checked
@@ -503,30 +493,13 @@ function bindEvents() {
     button.addEventListener('click', () => void deleteRecording(button.dataset.recordingId || ''))
   })
 
-  const preview = document.querySelector<HTMLVideoElement>('#camera-preview')
-  if (preview && state.recording?.cameraStream) {
-    preview.srcObject = state.recording.cameraStream
-  }
-
-  // Bind fallback inline camera preview (when PiP API unavailable)
-  const fallbackPreview = document.querySelector<HTMLVideoElement>('#floating-camera-preview')
-  if (fallbackPreview) {
+  const inlinePreview = document.querySelector<HTMLVideoElement>('#inline-camera-preview')
+  if (inlinePreview) {
     const stream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
-    if (stream) fallbackPreview.srcObject = stream
+    if (stream) inlinePreview.srcObject = stream
   }
 
-  // Bind fallback inline record toggle
-  document.querySelector<HTMLButtonElement>('#floating-record-toggle')?.addEventListener('click', () => {
-    if (state.recording) {
-      void stopRecording()
-    } else {
-      void startRecording()
-    }
-  })
-
-  if (state.pipWindow) {
-    renderPipWindowContent(state.pipWindow)
-  }
+  renderPipWindowContent()
 }
 
 function registerFileLaunchConsumer() {
@@ -812,8 +785,8 @@ async function prepareRecording() {
       { once: true },
     )
 
-    setStatus('Screen shared. Use the floating record button to start recording.')
-    finalizePipWindow()
+    setMode('recording')
+    setStatus('Screen shared. Use the record button to start recording.')
   } catch (error) {
     screenStream?.getTracks().forEach((track) => track.stop())
     cameraStream?.getTracks().forEach((track) => track.stop())
@@ -1625,6 +1598,46 @@ function supportsOPFS() {
   return 'storage' in navigator && 'getDirectory' in navigator.storage
 }
 
+function supportsDocumentPictureInPicture() {
+  return 'documentPictureInPicture' in window
+}
+
+async function primeCameraAndMicrophonePermissions() {
+  if (!('mediaDevices' in navigator) || !('getUserMedia' in navigator.mediaDevices)) {
+    return
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    })
+    stream.getTracks().forEach((track) => track.stop())
+    return
+  } catch {
+    // If one device type is unavailable or denied, still try to prime the other permission below.
+  }
+
+  await Promise.allSettled([
+    navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+      audio: false,
+    }).then((stream) => stream.getTracks().forEach((track) => track.stop())),
+    navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    }).then((stream) => stream.getTracks().forEach((track) => track.stop())),
+  ])
+}
+
 async function detectSupportedFormats() {
   if (!('VideoEncoder' in window) || !('AudioEncoder' in window)) {
     // No WebCodecs at all — show everything and let processing surface the real error
@@ -1683,7 +1696,6 @@ function cleanupPreparedCapture() {
   state.preparedCapture?.cameraStream?.getTracks().forEach((track) => track.stop())
   state.preparedCapture?.microphoneStream?.getTracks().forEach((track) => track.stop())
   state.preparedCapture = undefined
-  state.useFloatingRecorderFallback = false
   closePipWindow()
   render()
 }
