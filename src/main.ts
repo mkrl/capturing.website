@@ -352,7 +352,7 @@ function renderMode() {
               ? 'Screen, camera, and microphone tracks are being encoded in a worker and flushed to disk.'
               : 'Screen sharing is active. Use the record button below, or open the floating controls.'
           }</p>
-          ${isRecording ? '<div class="recording-dot"><span></span> Live</div>' : ''}
+          ${isRecording ? '<div class="recording-dot"><span></span> Live</div><br/>' : ''}
           ${!isRecording ? '<button id="reshare-screen" class="secondary mb" type="button">Reshare screen</button>' : ''}
           ${supportsDocumentPictureInPicture()
             ? `<button id="open-pip-controls" class="secondary" type="button" ${state.pipWindow ? 'disabled' : ''}>
