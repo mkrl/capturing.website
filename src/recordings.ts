@@ -1,5 +1,5 @@
 import { LEGACY_RECORDING_MANIFEST_EXTENSION } from './constants'
-import { commit, setError, state } from './state'
+import { clearMessages, commit, setError, setStatus, state } from './state'
 import { getRecordingManifestFileName, getRecordingTotalSize, isRecordingManifestFileName } from './util'
 import type { RecordingListItem, RecordingManifest } from './types'
 
@@ -67,7 +67,14 @@ export async function refreshRecordings() {
   commit()
 }
 
-export async function deleteRecording(id: string): Promise<number> {
+export async function deleteRecording(id: string) {
+  clearMessages()
+  const deletedCount = await deleteRecordingFiles(id)
+  await refreshRecordings()
+  setStatus(`Deleted ${deletedCount} file${deletedCount !== 1 ? 's' : ''} for recording ${id}.`)
+}
+
+async function deleteRecordingFiles(id: string): Promise<number> {
   if (!state.directory || !id) return 0
 
   const recording = state.recordings.find((r) => r.id === id)
