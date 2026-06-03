@@ -1,3 +1,5 @@
+import { render as preactRender } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import './style.css'
 
 const DIRECTORY_DB_NAME = 'recorder-directory-permissions'
@@ -92,6 +94,9 @@ type ActiveRecording = {
   fallbackPumps?: RecordingPump[]
   mediaRecorders?: MediaRecorderFileWriter[]
   startedAt: number
+  isPaused: boolean
+  pausedAt?: number
+  pausedDuration: number
 }
 
 type RecordingPump = {
@@ -144,70 +149,11 @@ const state = {
   processingProgress: 0,
 }
 
-const app = document.querySelector<HTMLDivElement>('#app')
+let notifyUi = () => {}
 
-if (!app) {
-  throw new Error('Missing #app root')
-}
-
-const root = app
-
-render()
-registerFileLaunchConsumer()
-registerServiceWorker()
-void restoreSavedDirectoryOnLoad()
-void detectSupportedFormats()
-void primeCameraAndMicrophonePermissions()
-
-function render() {
-  root.innerHTML = `
-    <main class="shell">
-      <aside class="sidebar">
-        <div class="brand">
-          <p class="eyebrow">Web-native capture</p>
-          <h1>Recorder</h1>
-          <p>A local-first screen recorder for recoverable, file-system-backed captures.</p>
-        </div>
-        <section class="status-panel" aria-live="polite">
-          <div>
-            <span class="label">Storage</span>
-            <strong>${state.directoryName || 'Not selected'}</strong>
-            ${renderStorageSwitchActions()}
-          </div>
-          <div>
-            <span class="label">Status</span>
-            <p>${state.error || state.status}</p>
-          </div>
-          <div class="meter ${state.processingProgress ? 'is-active' : ''}" aria-label="Processing progress">
-            <span style="width: ${Math.round(state.processingProgress * 100)}%"></span>
-          </div>
-          ${state.error ? '<span class="status-kind error">Error</span>' : '<span class="status-kind">Ready</span>'}
-        </section>
-      </aside>
-      <section class="workspace">
-        ${renderMode()}
-      </section>
-    </main>
-  `
-
-  bindEvents()
-}
-
-function renderStorageSwitchActions() {
-  if (!state.directory) {
-    return ''
-  }
-
-  const actions = [
-    supportsLocalFileSystem()
-      ? '<button id="choose-folder" class="text-button" type="button">Select local folder</button>'
-      : '',
-    state.storageKind !== 'opfs' && supportsOPFS()
-      ? '<button id="choose-opfs" class="text-button" type="button">Use browser private storage</button>'
-      : '',
-  ].filter(Boolean)
-
-  return actions.length ? `<div class="storage-switch-actions">${actions.join('')}</div>` : ''
+function commit() {
+  notifyUi()
+  renderPipWindowContent()
 }
 
 function getStorageDisplayName(kind: StorageKind, handle: FileSystemDirectoryHandle) {
@@ -243,11 +189,11 @@ async function openPipWindow() {
     state.pipWindow = pip
     pip.onpagehide = () => {
       state.pipWindow = null
-      render()
+      commit()
     }
 
     renderPipWindowContent()
-    render()
+    commit()
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to open floating recorder window.')
   }
@@ -261,26 +207,22 @@ function renderPipWindowContent() {
   const isRecording = Boolean(state.recording)
   const cameraStream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
 
-  container.innerHTML = renderRecorderPreviewMarkup({
-    rootClass: 'floating-recorder',
-    videoId: 'pip-camera-video',
-    buttonId: 'pip-record-toggle',
-    isRecording,
-    hasCamera: Boolean(cameraStream),
-  })
-
-  const video = pip.document.getElementById('pip-camera-video') as HTMLVideoElement | null
-  if (video && cameraStream) {
-    video.srcObject = cameraStream
-  }
-
-  pip.document.getElementById('pip-record-toggle')?.addEventListener('click', () => {
-    if (state.recording) {
-      void stopRecording()
-    } else {
-      void startRecording()
-    }
-  })
+  preactRender(
+    <RecorderPreview
+      rootClass="floating-recorder"
+      stream={cameraStream}
+      isRecording={isRecording}
+      isPaused={state.recording?.isPaused}
+      startedAt={state.recording?.startedAt}
+      pausedDuration={state.recording?.pausedDuration}
+      pausedAt={state.recording?.pausedAt}
+      onToggle={() => {
+        if (state.recording) void stopRecording()
+        else void startRecording()
+      }}
+    />,
+    container,
+  )
 }
 
 function closePipWindow() {
@@ -290,242 +232,312 @@ function closePipWindow() {
   }
 }
 
-function renderRecorderPreviewMarkup(options: {
-  rootClass: string
-  videoId: string
-  buttonId: string
-  isRecording: boolean
-  hasCamera: boolean
-}) {
-  return `
-    <div class="${options.rootClass} ${options.isRecording ? 'is-recording' : ''}">
-      ${options.hasCamera
-        ? `<video id="${options.videoId}" autoplay muted playsinline></video>`
-        : '<div class="floating-camera-placeholder">NO CAM</div>'}
-      <button class="record-toggle" id="${options.buttonId}" type="button" aria-label="${options.isRecording ? 'Stop recording' : 'Start recording'}">
-        <span></span>
-      </button>
-    </div>
-  `
-}
+function RecordingApp() {
+  const [, setVersion] = useState(0)
 
-function renderMode() {
-  if (state.mode === 'setup') {
-    const localFileSystemSupported = supportsLocalFileSystem()
-    const opfsSupported = supportsOPFS()
+  useEffect(() => {
+    notifyUi = () => setVersion((version) => version + 1)
+    registerFileLaunchConsumer()
+    registerServiceWorker()
+    void restoreSavedDirectoryOnLoad()
+    void detectSupportedFormats()
+    void primeCameraAndMicrophonePermissions()
 
-    return `
-      <section class="panel action-panel">
-        <h2>Start with storage permission</h2>
-        <p>The app stores screen and camera tracks as separate compressed append-only WebM files plus a manifest. Reopen the same folder later to process interrupted recordings.</p>
-        ${
-          localFileSystemSupported
-            ? `<div class="storage-options">
-                <button id="choose-folder" class="primary">Choose local recording folder</button>
-                <button id="choose-opfs" class="secondary" ${opfsSupported ? '' : 'disabled'}>Use browser private storage</button>
-              </div>`
-            : `<div class="storage-options storage-options-opfs-only">
-                <button id="choose-opfs" class="primary" ${opfsSupported ? '' : 'disabled'}>Use browser private storage</button>
-                <p class="storage-hint">Local folder access is not supported in this browser, so recordings will be stored in this site's private browser storage.</p>
-              </div>`
-        }
-        ${
-          state.savedDirectory
-            ? `<button id="restore-folder" class="primary" type="button">Use last folder <em>${state.savedDirectory.name}</em></button>`
-            : ''
-        }
-        ${opfsSupported ? '' : '<p class="storage-hint">This browser does not support OPFS storage either.</p>'}
-      </section>
-    `
-  }
-
-  if (state.mode === 'recording') {
-    const cameraStream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
-    const isRecording = Boolean(state.recording)
-
-    return `
-      <section class="panel recorder-grid prepared-recorder-grid">
-        <div>
-          <h2>${isRecording ? 'Recording in progress' : 'Ready to record'}</h2>
-          <p>${
-            isRecording
-              ? 'Screen, camera, and microphone tracks are being encoded in a worker and flushed to disk.'
-              : 'Screen sharing is active. Use the record button below, or open the floating controls.'
-          }</p>
-          ${isRecording ? '<div class="recording-dot"><span></span> Live</div><br/>' : ''}
-          ${!isRecording ? '<button id="reshare-screen" class="secondary mb" type="button">Reshare screen</button>' : ''}
-          ${supportsDocumentPictureInPicture()
-            ? `<button id="open-pip-controls" class="secondary" type="button" ${state.pipWindow ? 'disabled' : ''}>
-                ${state.pipWindow ? 'Floating controls open' : 'Open floating controls'}
-              </button>`
-            : ''}
-        </div>
-        <div class="prepared-preview-panel">
-          ${renderRecorderPreviewMarkup({
-            rootClass: 'floating-recorder inline-recorder',
-            videoId: 'inline-camera-preview',
-            buttonId: 'inline-record-toggle',
-            isRecording,
-            hasCamera: Boolean(cameraStream),
-          })}
-        </div>
-      </section>
-    `
-  }
-
-  if (state.mode === 'processing') {
-    const selected = getSelectedRecording()
-
-    return `
-      <section class="panel processing-grid">
-        <div>
-          <h2>Processing</h2>
-          <p>Select how the camera feed should be composited into the final screen video.</p>
-          <label class="check">
-            <input id="include-camera" type="checkbox" ${state.includeCamera ? 'checked' : ''} ${selected?.cameraFile ? '' : 'disabled'}>
-            Include camera feed
-          </label>
-          <div class="corner-grid">
-            ${Object.entries(cornerLabels)
-              .map(
-                ([value, label]) => `
-                  <button class="corner ${state.selectedCorner === value ? 'selected' : ''}" data-corner="${value}" type="button">${label}</button>
-                `,
-              )
-              .join('')}
-          </div>
-          <label class="field">
-            <span>Final format</span>
-            <select id="final-format">
-              ${(Object.entries(finalFormats) as [FinalFormat, FormatDef][])
-                .filter(([key]) => state.supportedFormats.size === 0 || state.supportedFormats.has(key))
-                .map(
-                  ([value, format]) => `
-                    <option value="${value}" ${state.selectedFormat === value ? 'selected' : ''}>${format.label}</option>
-                  `,
-                )
-                .join('')}
-            </select>
-          </label>
-          <button id="process-video" class="primary">Render final video</button>
-          <button id="back-to-ready" class="secondary">Back</button>
-        </div>
-        <canvas id="preview-canvas" width="960" height="540"></canvas>
-      </section>
-    `
-  }
-
-  return `
-    <section class="panel controls">
-      <button id="start-recording" class="primary start-recording-button">Start</button>
-      <div class="controls-options">
-        <label class="check">
-          <input id="camera-enabled" type="checkbox" ${state.cameraEnabled ? 'checked' : ''}>
-          Capture separate camera feed
-        </label>
-        <label class="check">
-          <input id="microphone-enabled" type="checkbox" ${state.microphoneEnabled ? 'checked' : ''}>
-          Record microphone voiceover
-        </label>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="section-heading">
-        <h2>Recordings</h2>
-        <button id="refresh-recordings" class="secondary">Refresh folder</button>
-      </div>
-      ${renderRecordings()}
-    </section>
-  `
-}
-
-function renderRecordings() {
-  if (!state.recordings.length) {
-    return '<p class="empty">No manifests found yet. Finished and interrupted recordings will appear here.</p>'
-  }
-
-  return `
-    <div class="recordings">
-      ${state.recordings
-        .map(
-          (recording) => `
-            <article class="recording-card ${state.selectedRecordingId === recording.id ? 'selected' : ''}">
-              <div>
-                <strong>${recording.id}</strong>
-                <span>${recording.status} · ${formatFileSize(recording.totalSize)}${recording.cameraFile ? ' · camera captured' : ''}${recording.microphone ? ' · microphone captured' : ''}</span>
-              </div>
-              <div class="recording-card-actions">
-                <button class="secondary select-recording" data-recording-id="${recording.id}">Process</button>
-                <button class="danger delete-recording" data-recording-id="${recording.id}" title="Delete all files for this recording">Delete</button>
-              </div>
-            </article>
-          `,
-        )
-        .join('')}
-    </div>
-  `
-}
-
-function bindEvents() {
-  document.querySelector<HTMLButtonElement>('#choose-folder')?.addEventListener('click', chooseFolder)
-  document.querySelector<HTMLButtonElement>('#choose-opfs')?.addEventListener('click', chooseOPFSStorage)
-  document.querySelector<HTMLButtonElement>('#restore-folder')?.addEventListener('click', restoreSavedDirectory)
-  document.querySelector<HTMLButtonElement>('#start-recording')?.addEventListener('click', prepareRecording)
-  document.querySelector<HTMLButtonElement>('#reshare-screen')?.addEventListener('click', prepareRecording)
-  document.querySelector<HTMLButtonElement>('#stop-recording')?.addEventListener('click', stopRecording)
-  document.querySelector<HTMLButtonElement>('#open-pip-controls')?.addEventListener('click', () => void openPipWindow())
-  document.querySelector<HTMLButtonElement>('#inline-record-toggle')?.addEventListener('click', () => {
-    if (state.recording) {
-      void stopRecording()
-    } else {
-      void startRecording()
+    return () => {
+      notifyUi = () => {}
     }
-  })
-  document.querySelector<HTMLButtonElement>('#back-to-ready')?.addEventListener('click', () => setMode('ready'))
-  document.querySelector<HTMLButtonElement>('#process-video')?.addEventListener('click', processSelectedRecording)
-  document.querySelector<HTMLInputElement>('#camera-enabled')?.addEventListener('change', (event) => {
-    state.cameraEnabled = (event.currentTarget as HTMLInputElement).checked
-  })
-  document.querySelector<HTMLInputElement>('#microphone-enabled')?.addEventListener('change', (event) => {
-    state.microphoneEnabled = (event.currentTarget as HTMLInputElement).checked
-  })
-  document.querySelector<HTMLInputElement>('#include-camera')?.addEventListener('change', (event) => {
-    state.includeCamera = (event.currentTarget as HTMLInputElement).checked
+  }, [])
+
+  const statusKind = state.error ? 'status-kind error' : 'status-kind'
+
+  return (
+    <main class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <p class="eyebrow">capturing</p>
+          <h1>Website</h1>
+          <p>A local-first screen recorder for recoverable, file-system-backed captures.</p>
+        </div>
+        <section class="status-panel" aria-live="polite">
+          <div>
+            <span class="label">Storage</span>
+            <strong>{state.directoryName || 'Not selected'}</strong>
+            <StorageSwitchActions />
+          </div>
+          <div>
+            <span class="label">Status</span>
+            <p>{state.error || state.status}</p>
+          </div>
+          <div class={`meter ${state.processingProgress ? 'is-active' : ''}`} aria-label="Processing progress">
+            <span style={{ width: `${Math.round(state.processingProgress * 100)}%` }} />
+          </div>
+          <span class={statusKind}>{state.error ? 'Error' : 'Ready'}</span>
+        </section>
+      </aside>
+      <section class="workspace">
+        <CurrentMode />
+      </section>
+    </main>
+  )
+}
+
+function StorageSwitchActions() {
+  if (!state.directory) return null
+
+  return (
+    <div class="storage-switch-actions">
+      {supportsLocalFileSystem() ? (
+        <button id="choose-folder" class="text-button" type="button" onClick={() => void chooseFolder()}>
+          Select local folder
+        </button>
+      ) : null}
+      {state.storageKind !== 'opfs' && supportsOPFS() ? (
+        <button id="choose-opfs" class="text-button" type="button" onClick={() => void chooseOPFSStorage()}>
+          Use browser private storage
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function CurrentMode() {
+  if (state.mode === 'setup') return <SetupMode />
+  if (state.mode === 'recording') return <RecordingMode />
+  if (state.mode === 'processing') return <ProcessingMode />
+  return <ReadyMode />
+}
+
+function SetupMode() {
+  const localFileSystemSupported = supportsLocalFileSystem()
+  const opfsSupported = supportsOPFS()
+
+  return (
+    <section class="panel action-panel">
+      <h2>Start with storage permission</h2>
+      <p>The app stores screen and camera tracks as separate compressed append-only WebM files plus a manifest. Reopen the same folder later to process interrupted recordings.</p>
+      {localFileSystemSupported ? (
+        <div class="storage-options">
+          <button id="choose-folder" class="primary" onClick={() => void chooseFolder()}>Choose local recording folder</button>
+          <button id="choose-opfs" class="secondary" disabled={!opfsSupported} onClick={() => void chooseOPFSStorage()}>Use browser private storage</button>
+        </div>
+      ) : (
+        <div class="storage-options storage-options-opfs-only">
+          <button id="choose-opfs" class="primary" disabled={!opfsSupported} onClick={() => void chooseOPFSStorage()}>Use browser private storage</button>
+          <p class="storage-hint">Local folder access is not supported in this browser, so recordings will be stored in this site's private browser storage.</p>
+        </div>
+      )}
+      {state.savedDirectory ? (
+        <button id="restore-folder" class="primary" type="button" onClick={() => void restoreSavedDirectory()}>
+          Use last folder <em>{state.savedDirectory.name}</em>
+        </button>
+      ) : null}
+      {opfsSupported ? null : <p class="storage-hint">This browser does not support OPFS storage either.</p>}
+    </section>
+  )
+}
+
+function RecordingMode() {
+  const cameraStream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
+  const isRecording = Boolean(state.recording)
+
+  return (
+    <section class="panel recorder-grid prepared-recorder-grid">
+      <div>
+        <h2>{isRecording ? 'Recording in progress' : 'Ready to record'}</h2>
+        <p>{isRecording
+          ? 'Screen, camera, and microphone tracks are being encoded in a worker and flushed to disk.'
+          : 'Screen sharing is active. Use the record button below, or open the floating controls.'}</p>
+        {isRecording ? <><div class="recording-dot"><span /> Live</div><br /></> : null}
+        {!isRecording ? <button id="reshare-screen" class="secondary mb" type="button" onClick={() => void prepareRecording()}>Reshare screen</button> : null}
+        {supportsDocumentPictureInPicture() ? (
+          <button id="open-pip-controls" class="secondary" type="button" disabled={Boolean(state.pipWindow)} onClick={() => void openPipWindow()}>
+            {state.pipWindow ? 'Floating controls open' : 'Open floating controls'}
+          </button>
+        ) : null}
+      </div>
+      <div class="prepared-preview-panel">
+        <RecorderPreview
+          rootClass="floating-recorder inline-recorder"
+          stream={cameraStream}
+          isRecording={isRecording}
+          isPaused={state.recording?.isPaused}
+          startedAt={state.recording?.startedAt}
+          pausedDuration={state.recording?.pausedDuration}
+          pausedAt={state.recording?.pausedAt}
+          onToggle={() => {
+            if (state.recording) void stopRecording()
+            else void startRecording()
+          }}
+        />
+      </div>
+    </section>
+  )
+}
+
+function RecordingTimer(props: { startedAt: number; pausedDuration: number; isPaused: boolean; pausedAt?: number }) {
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    const tick = () => {
+      const now = performance.now()
+      const paused = props.pausedDuration + (props.isPaused && props.pausedAt !== undefined ? now - props.pausedAt : 0)
+      setElapsed(now - props.startedAt - paused)
+    }
+    tick()
+    const id = window.setInterval(tick, 500)
+    return () => window.clearInterval(id)
+  }, [props.startedAt, props.pausedDuration, props.isPaused, props.pausedAt])
+
+  const totalSeconds = Math.floor(elapsed / 1000)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  const display = hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${minutes}:${String(seconds).padStart(2, '0')}`
+
+  return <div class="recording-timer">{display}</div>
+}
+
+function RecorderPreview(props: {
+  rootClass: string
+  stream?: MediaStream
+  isRecording: boolean
+  onToggle: () => void
+  isPaused?: boolean
+  startedAt?: number
+  pausedDuration?: number
+  pausedAt?: number
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    if (videoRef.current && props.stream) {
+      videoRef.current.srcObject = props.stream
+    }
+  }, [props.stream])
+
+  return (
+    <div class={`${props.rootClass} ${props.isRecording ? 'is-recording' : ''} ${props.isRecording && props.isPaused ? 'is-paused' : ''}`}>
+      {props.stream ? <video ref={videoRef} autoplay muted playsInline /> : <div class="floating-camera-placeholder">NO CAM</div>}
+      {props.isRecording && props.startedAt !== undefined ? (
+        <RecordingTimer
+          startedAt={props.startedAt}
+          pausedDuration={props.pausedDuration ?? 0}
+          isPaused={props.isPaused ?? false}
+          pausedAt={props.pausedAt}
+        />
+      ) : null}
+      <div class="recorder-controls">
+        {props.isRecording ? (
+          <button
+            class="pause-toggle"
+            type="button"
+            aria-label={props.isPaused ? 'Resume recording' : 'Pause recording'}
+            onClick={() => props.isPaused ? resumeRecording() : pauseRecording()}
+          >
+            {props.isPaused ? '▶' : '⏸'}
+          </button>
+        ) : null}
+        <button class="record-toggle" type="button" aria-label={props.isRecording ? 'Stop recording' : 'Start recording'} onClick={props.onToggle}>
+          <span />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ProcessingMode() {
+  const selected = getSelectedRecording()
+
+  useEffect(() => {
     void requestPreview()
-  })
-  document.querySelector<HTMLSelectElement>('#final-format')?.addEventListener('change', (event) => {
-    state.selectedFormat = (event.currentTarget as HTMLSelectElement).value as FinalFormat
-  })
+  }, [state.selectedRecordingId, state.includeCamera, state.selectedCorner])
 
-  document.querySelectorAll<HTMLButtonElement>('.corner').forEach((button) => {
-    button.addEventListener('click', () => {
-      state.selectedCorner = button.dataset.corner as Corner
-      render()
-      void requestPreview()
-    })
-  })
+  return (
+    <section class="panel processing-grid">
+      <div>
+        <h2>Processing</h2>
+        <p>Select how the camera feed should be composited into the final screen video.</p>
+        <label class="check">
+          <input type="checkbox" checked={state.includeCamera} disabled={!selected?.cameraFile} onChange={(event) => { state.includeCamera = event.currentTarget.checked; commit(); void requestPreview() }} />
+          Include camera feed
+        </label>
+        <div class="corner-grid">
+          {Object.entries(cornerLabels).map(([value, label]) => (
+            <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { state.selectedCorner = value as Corner; commit(); void requestPreview() }}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <label class="field">
+          <span>Final format</span>
+          <select value={state.selectedFormat} onChange={(event) => { state.selectedFormat = event.currentTarget.value as FinalFormat; commit() }}>
+            {(Object.entries(finalFormats) as [FinalFormat, FormatDef][])
+              .filter(([key]) => state.supportedFormats.size === 0 || state.supportedFormats.has(key))
+              .map(([value, format]) => <option value={value}>{format.label}</option>)}
+          </select>
+        </label>
+        <button id="process-video" class="primary" onClick={() => void processSelectedRecording()}>Render final video</button>
+        <button id="back-to-ready" class="secondary" onClick={() => setMode('ready')}>Back</button>
+      </div>
+      <canvas id="preview-canvas" width="960" height="540" />
+    </section>
+  )
+}
 
-  document.querySelectorAll<HTMLButtonElement>('.select-recording').forEach((button) => {
-    button.addEventListener('click', () => {
-      state.selectedRecordingId = button.dataset.recordingId || ''
-      state.includeCamera = Boolean(getSelectedRecording()?.cameraFile)
-      setMode('processing')
-      void requestPreview()
-    })
-  })
+function ReadyMode() {
+  return (
+    <>
+      <section class="panel controls">
+        <button id="start-recording" class="primary start-recording-button" onClick={() => void prepareRecording()}>Start</button>
+        <div class="controls-options">
+          <label class="check">
+            <input type="checkbox" checked={state.cameraEnabled} onChange={(event) => { state.cameraEnabled = event.currentTarget.checked; commit() }} />
+            Capture separate camera feed
+          </label>
+          <label class="check">
+            <input type="checkbox" checked={state.microphoneEnabled} onChange={(event) => { state.microphoneEnabled = event.currentTarget.checked; commit() }} />
+            Record microphone voiceover
+          </label>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="section-heading">
+          <h2>Recordings</h2>
+          <button id="refresh-recordings" class="secondary" onClick={() => void refreshRecordings()}>Refresh folder</button>
+        </div>
+        <RecordingsList />
+      </section>
+    </>
+  )
+}
 
-  document.querySelectorAll<HTMLButtonElement>('.delete-recording').forEach((button) => {
-    button.addEventListener('click', () => void deleteRecording(button.dataset.recordingId || ''))
-  })
-
-  const inlinePreview = document.querySelector<HTMLVideoElement>('#inline-camera-preview')
-  if (inlinePreview) {
-    const stream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
-    if (stream) inlinePreview.srcObject = stream
+function RecordingsList() {
+  if (!state.recordings.length) {
+    return <p class="empty">No manifests found yet. Finished and interrupted recordings will appear here.</p>
   }
 
-  renderPipWindowContent()
+  return (
+    <div class="recordings">
+      {state.recordings.map((recording) => (
+        <article class={`recording-card ${state.selectedRecordingId === recording.id ? 'selected' : ''}`}>
+          <div>
+            <strong>{recording.id}</strong>
+            <span>{recording.status} · {formatFileSize(recording.totalSize)}{recording.cameraFile ? ' · camera captured' : ''}{recording.microphone ? ' · microphone captured' : ''}</span>
+          </div>
+          <div class="recording-card-actions">
+            <button class="secondary select-recording" onClick={() => { state.selectedRecordingId = recording.id; state.includeCamera = Boolean(getSelectedRecording()?.cameraFile); setMode('processing'); void requestPreview() }}>Process</button>
+            <button class="danger delete-recording" title="Delete all files for this recording" onClick={() => void deleteRecording(recording.id)}>Delete</button>
+          </div>
+        </article>
+      ))}
+    </div>
+  )
+}
+
+if (typeof window !== 'undefined') {
+  preactRender(<RecordingApp />, document.getElementById('app')!)
 }
 
 function registerFileLaunchConsumer() {
@@ -954,6 +966,8 @@ async function startRecording() {
       microphoneStream,
       readers,
       startedAt: performance.now(),
+      isPaused: false,
+      pausedDuration: 0,
     }
     state.preparedCapture = undefined
     screenTrack.addEventListener('ended', () => void stopRecording(), { once: true })
@@ -1035,6 +1049,8 @@ async function startElementWebCodecsRecording(manifest: RecordingManifest, captu
     readers: [],
     fallbackPumps,
     startedAt: performance.now(),
+    isPaused: false,
+    pausedDuration: 0,
   }
   state.preparedCapture = undefined
   screenTrack.addEventListener('ended', () => void stopRecording(), { once: true })
@@ -1076,6 +1092,8 @@ async function startMediaRecorderRecording(manifest: RecordingManifest, capture:
     readers: [],
     mediaRecorders,
     startedAt: performance.now(),
+    isPaused: false,
+    pausedDuration: 0,
   }
   state.preparedCapture = undefined
   screenTrack.addEventListener('ended', () => void stopRecording(), { once: true })
@@ -1169,7 +1187,7 @@ async function stopRecording() {
   }
 
   state.status = 'Stopping encoders and finalizing files...'
-  render()
+  commit()
 
   if (recording.pipeline === 'mediarecorder') {
     await stopMediaRecorderRecording(recording)
@@ -1201,6 +1219,41 @@ async function stopRecording() {
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to finalize recording.')
   }
+}
+
+function pauseRecording() {
+  const recording = state.recording
+  if (!recording || recording.isPaused) return
+
+  recording.isPaused = true
+  recording.pausedAt = performance.now()
+
+  if (recording.pipeline === 'mediarecorder') {
+    recording.mediaRecorders?.forEach(({ recorder }) => {
+      if (recorder.state === 'recording') recorder.pause()
+    })
+  }
+
+  commit()
+}
+
+function resumeRecording() {
+  const recording = state.recording
+  if (!recording || !recording.isPaused) return
+
+  if (recording.pausedAt !== undefined) {
+    recording.pausedDuration += performance.now() - recording.pausedAt
+    recording.pausedAt = undefined
+  }
+  recording.isPaused = false
+
+  if (recording.pipeline === 'mediarecorder') {
+    recording.mediaRecorders?.forEach(({ recorder }) => {
+      if (recorder.state === 'paused') recorder.resume()
+    })
+  }
+
+  commit()
 }
 
 async function deleteRecording(id: string) {
@@ -1271,7 +1324,7 @@ async function refreshRecordings() {
   if (!state.selectedRecordingId && state.recordings[0]) {
     state.selectedRecordingId = state.recordings[0].id
   }
-  render()
+  commit()
 }
 
 function getRecordingTotalSize(manifest: RecordingManifest, fileSizes: Map<string, number>, manifestFileName: string) {
@@ -1461,7 +1514,7 @@ function setProcessingProgress(value: number) {
   const meterValue = meter?.querySelector<HTMLSpanElement>('span')
 
   if (!meter || !meterValue) {
-    render()
+    commit()
     return
   }
 
@@ -1484,6 +1537,9 @@ async function pipeVideoElementToWorker(
   const startedAt = performance.now()
   const interval = window.setInterval(() => {
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      return
+    }
+    if (state.recording?.isPaused) {
       return
     }
 
@@ -1521,6 +1577,8 @@ function pipeAudioContextToWorker(track: MediaStreamTrack, worker: Worker, strea
   mutedOutput.connect(audioContext.destination)
 
   processor.onaudioprocess = (event) => {
+    if (state.recording?.isPaused) return
+
     const input = event.inputBuffer
     const frames = input.length
     const data = new Float32Array(frames * channels)
@@ -1561,6 +1619,10 @@ function pipeTrackToWorker(track: MediaStreamTrack, worker: Worker, streamId: st
       if (result.done) {
         break
       }
+      if (state.recording?.isPaused) {
+        result.value.close()
+        continue
+      }
       worker.postMessage({ type: 'frame', streamId, frame: result.value }, [result.value])
     }
   }
@@ -1583,6 +1645,10 @@ function pipeAudioTrackToWorker(track: MediaStreamTrack, worker: Worker, streamI
       const result = await reader.read()
       if (result.done) {
         break
+      }
+      if (state.recording?.isPaused) {
+        result.value.close()
+        continue
       }
       worker.postMessage({ type: 'audio', streamId, audioData: result.value }, [result.value])
     }
@@ -1773,7 +1839,7 @@ async function detectSupportedFormats() {
     }
   }
 
-  render()
+  commit()
 }
 
 function stopTracks() {
@@ -1788,7 +1854,7 @@ function cleanupPreparedCapture() {
   state.preparedCapture?.microphoneStream?.getTracks().forEach((track) => track.stop())
   state.preparedCapture = undefined
   closePipWindow()
-  render()
+  commit()
 }
 
 function clearMessages() {
@@ -1797,15 +1863,15 @@ function clearMessages() {
 
 function setError(message: string) {
   state.error = message
-  render()
+  commit()
 }
 
 function setStatus(message: string) {
   state.status = message
-  render()
+  commit()
 }
 
 function setMode(mode: AppMode) {
   state.mode = mode
-  render()
+  commit()
 }

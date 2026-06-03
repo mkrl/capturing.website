@@ -557,6 +557,53 @@ h2 {
   border-radius: 5px;
 }
 
+.recorder-controls {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.pause-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 16px 0 16px 16px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.15);
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.pause-toggle:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.recording-timer {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.floating-recorder.is-paused .recording-timer {
+  opacity: 0.5;
+}
+
 @supports ((-webkit-backdrop-filter: blur(0)) or (backdrop-filter: blur(0))) {
   #floating-recorder-fallback {
     background: color-mix(in srgb, #111111 92%, transparent);
