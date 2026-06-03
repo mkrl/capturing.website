@@ -20,22 +20,8 @@ import {
   type StreamTargetChunk,
   type VideoCodec,
 } from 'mediabunny'
+import type { Corner, FinalFormat } from './types'
 
-type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
-type FinalFormat =
-  | 'mp4-avc'
-  | 'mp4-avc-opus'
-  | 'mp4-hevc'
-  | 'mp4-hevc-opus'
-  | 'mp4-av1'
-  | 'mp4-av1-opus'
-  | 'webm-av1'
-  | 'webm-vp9'
-  | 'webm-vp8'
-  | 'mkv-avc'
-  | 'mkv-hevc'
-  | 'mkv-av1'
-  | 'ivf-vp8'
 type MediabunnyFormat = Exclude<FinalFormat, 'ivf-vp8'>
 
 type PreviewMessage = {
