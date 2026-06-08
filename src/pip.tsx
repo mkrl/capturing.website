@@ -41,6 +41,7 @@ export async function openPipWindow() {
 
     const container = pip.document.createElement('div')
     container.id = 'pip-root'
+    pip.document.body.style.overflow = 'hidden'
     pip.document.body.appendChild(container)
 
     state.pipWindow = pip

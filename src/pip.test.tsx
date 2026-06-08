@@ -30,6 +30,7 @@ describe('picture-in-picture controls', () => {
 
     expect(state.pipWindow).toBe(pipWindow)
     expect(pipDocument.querySelector('#pip-root')).not.toBeNull()
+    expect(pipDocument.body.style.overflow).toBe('hidden')
     expect(startRecording).toHaveBeenCalledOnce()
   })
 })
