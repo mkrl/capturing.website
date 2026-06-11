@@ -16,7 +16,10 @@ export function pipeTrackToWorker(track: MediaStreamTrack, worker: Worker, strea
         result.value.close()
         continue
       }
-      worker.postMessage({ type: 'frame', streamId, frame: result.value }, [result.value])
+      worker.postMessage(
+        { type: 'frame', streamId, frame: result.value, timestamp: getActiveRecordingTimestamp(result.value.timestamp) },
+        [result.value],
+      )
     }
   }
 
@@ -41,7 +44,10 @@ export function pipeAudioTrackToWorker(track: MediaStreamTrack, worker: Worker, 
         result.value.close()
         continue
       }
-      worker.postMessage({ type: 'audio', streamId, audioData: result.value }, [result.value])
+      worker.postMessage(
+        { type: 'audio', streamId, audioData: result.value, timestamp: getActiveRecordingTimestamp(result.value.timestamp) },
+        [result.value],
+      )
     }
   }
 
@@ -74,10 +80,11 @@ export async function pipeVideoElementToWorker(
     if (state.recording?.isPaused) return
 
     try {
+      const timestamp = getActiveRecordingElapsedTimestamp(startedAt)
       const frame = new VideoFrame(video, {
-        timestamp: Math.round((performance.now() - startedAt) * 1000),
+        timestamp,
       })
-      worker.postMessage({ type: 'frame', streamId, frame }, [frame])
+      worker.postMessage({ type: 'frame', streamId, frame, timestamp }, [frame])
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Could not capture a video frame.')
     }
@@ -117,16 +124,17 @@ export function pipeAudioContextToWorker(track: MediaStreamTrack, worker: Worker
       data.set(input.getChannelData(channel), channel * frames)
     }
 
+    const timestamp = getActiveRecordingElapsedTimestamp(startedAt)
     const audioData = new AudioData({
       format: 'f32-planar',
       sampleRate: input.sampleRate,
       numberOfFrames: frames,
       numberOfChannels: channels,
-      timestamp: Math.round((performance.now() - startedAt) * 1000),
+      timestamp,
       data,
     })
 
-    worker.postMessage({ type: 'audio', streamId, audioData }, [audioData])
+    worker.postMessage({ type: 'audio', streamId, audioData, timestamp }, [audioData])
   }
 
   return {
@@ -137,6 +145,22 @@ export function pipeAudioContextToWorker(track: MediaStreamTrack, worker: Worker
       void audioContext.close()
     },
   }
+}
+
+export function getActiveRecordingTimestamp(timestamp: number, now = performance.now()) {
+  return Math.max(0, Math.round(timestamp - getPausedRecordingDuration(now) * 1000))
+}
+
+export function getActiveRecordingElapsedTimestamp(startedAt: number, now = performance.now()) {
+  return Math.max(0, Math.round((now - startedAt - getPausedRecordingDuration(now)) * 1000))
+}
+
+function getPausedRecordingDuration(now: number) {
+  const recording = state.recording
+  if (!recording) return 0
+
+  const activePauseDuration = recording.isPaused && recording.pausedAt !== undefined ? now - recording.pausedAt : 0
+  return recording.pausedDuration + activePauseDuration
 }
 
 // ─── Worker lifecycle helpers ─────────────────────────────────────────────────

@@ -19,12 +19,14 @@ type FrameMessage = {
   type: 'frame'
   streamId: string
   frame: VideoFrame
+  timestamp: number
 }
 
 type AudioMessage = {
   type: 'audio'
   streamId: string
   audioData: AudioData
+  timestamp: number
 }
 
 type StopMessage = {
@@ -78,12 +80,12 @@ async function handleMessage(message: WorkerMessage) {
     }
 
     if (message.type === 'frame') {
-      queueFrame(message.streamId, message.frame)
+      queueFrame(message.streamId, message.frame, message.timestamp)
       return
     }
 
     if (message.type === 'audio') {
-      queueAudio(message.streamId, message.audioData)
+      queueAudio(message.streamId, message.audioData, message.timestamp)
       return
     }
 
@@ -160,24 +162,24 @@ async function createAudioSource(audio: { sampleRate: number; numberOfChannels: 
   })
 }
 
-function queueFrame(streamId: string, frame: VideoFrame) {
+function queueFrame(streamId: string, frame: VideoFrame, timestamp: number) {
   const stream = streams.get(streamId)
   if (!stream) {
     frame.close()
     return
   }
 
-  stream.pending = stream.pending.then(() => addFrame(stream, frame)).catch((error: unknown) => {
+  stream.pending = stream.pending.then(() => addFrame(stream, frame, timestamp)).catch((error: unknown) => {
     frame.close()
     workerSelf.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Encoding failed.' })
   })
 }
 
-async function addFrame(stream: StreamRecorder, frame: VideoFrame) {
-  stream.firstTimestamp ??= frame.timestamp
+async function addFrame(stream: StreamRecorder, frame: VideoFrame, timestamp: number) {
+  stream.firstTimestamp ??= timestamp
 
   const sample = new VideoSample(frame, {
-    timestamp: Math.max(0, (frame.timestamp - stream.firstTimestamp) / 1_000_000),
+    timestamp: Math.max(0, (timestamp - stream.firstTimestamp) / 1_000_000),
     duration: 1 / stream.config.frameRate,
   })
 
@@ -191,28 +193,28 @@ async function addFrame(stream: StreamRecorder, frame: VideoFrame) {
   }
 }
 
-function queueAudio(streamId: string, audioData: AudioData) {
+function queueAudio(streamId: string, audioData: AudioData, timestamp: number) {
   const stream = streams.get(streamId)
   if (!stream?.audioSource) {
     audioData.close()
     return
   }
 
-  stream.pending = stream.pending.then(() => addAudio(stream, audioData)).catch((error: unknown) => {
+  stream.pending = stream.pending.then(() => addAudio(stream, audioData, timestamp)).catch((error: unknown) => {
     audioData.close()
     workerSelf.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Audio encoding failed.' })
   })
 }
 
-async function addAudio(stream: StreamRecorder, audioData: AudioData) {
+async function addAudio(stream: StreamRecorder, audioData: AudioData, timestamp: number) {
   if (!stream.audioSource) {
     audioData.close()
     return
   }
 
-  stream.firstAudioTimestamp ??= audioData.timestamp
+  stream.firstAudioTimestamp ??= timestamp
   const sample = new AudioSample(audioData)
-  sample.setTimestamp(Math.max(0, (audioData.timestamp - stream.firstAudioTimestamp) / 1_000_000))
+  sample.setTimestamp(Math.max(0, (timestamp - stream.firstAudioTimestamp) / 1_000_000))
 
   try {
     await stream.audioSource.add(sample)
