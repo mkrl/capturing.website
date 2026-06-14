@@ -363,7 +363,13 @@ h2 {
   padding: 0;
 }
 
-.start-recording-button {
+.recording-mode-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  min-height: 100%;
+}
+
+.recording-mode-button {
   width: 100%;
   min-height: 100%;
   border: 0;
@@ -371,6 +377,10 @@ h2 {
   letter-spacing: -0.06em;
   line-height: 0.9;
   text-align: center;
+}
+
+.live-recording-button {
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 .controls-options {
@@ -462,7 +472,8 @@ h2 {
 }
 
 #camera-preview,
-#preview-canvas {
+#preview-canvas,
+#preview-video {
   display: block;
   width: 100%;
   height: 100%;
@@ -476,7 +487,8 @@ h2 {
   display: none;
 }
 
-#preview-canvas {
+#preview-canvas,
+#preview-video {
   aspect-ratio: 16 / 9;
   max-height: calc(100dvh - 66px);
 }
@@ -617,6 +629,77 @@ h2 {
   margin: 20px 0;
 }
 
+.live-recording-screen {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  place-items: center;
+  background: var(--panel);
+}
+
+#live-recording-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #111111;
+}
+
+#live-camera-video {
+  position: absolute;
+  top: 0;
+  left: 0;
+  object-fit: cover;
+  transform-origin: top left;
+}
+
+.live-settings {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 2;
+}
+
+.live-settings-button {
+  background: var(--panel);
+}
+
+.live-settings-dropdown {
+  display: none;
+  width: min(320px, calc(100vw - 32px));
+  margin-top: 10px;
+  padding: 18px;
+  background: var(--panel);
+  border: 2px solid var(--text);
+  box-shadow: 8px 8px 0 var(--text);
+}
+
+.live-settings:hover .live-settings-dropdown,
+.live-settings:focus-within .live-settings-dropdown {
+  display: block;
+}
+
+.live-settings-dropdown .check {
+  margin-top: 0;
+  margin-bottom: 18px;
+}
+
+.live-corner-grid {
+  margin-bottom: 0;
+}
+
+.live-share-button {
+  position: relative;
+  z-index: 1;
+  min-width: min(320px, calc(100vw - 40px));
+  min-height: 76px;
+  font-size: clamp(1.5rem, 4vw, 3rem);
+  letter-spacing: -0.04em;
+}
+
 @media (max-width: 900px) {
   body {
     overflow: auto;
@@ -645,7 +728,8 @@ h2 {
   }
 
   #camera-preview,
-  #preview-canvas {
+  #preview-canvas,
+  #preview-video {
     height: auto;
   }
 }
@@ -671,7 +755,7 @@ h2 {
     grid-template-columns: 1fr;
   }
 
-  .start-recording-button {
+  .recording-mode-buttons {
     min-height: 220px;
   }
 

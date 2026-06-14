@@ -1,16 +1,27 @@
 import { finalFormats } from '../constants'
-import { getSelectedRecording, refreshRecordings, writeManifest } from '../recordings'
+import { getSelectedRecording, isLiveRecording, refreshRecordings, writeManifest } from '../recordings'
 import { clearMessages, commit, setError, setStatus, state } from '../state'
 import { downloadBlob } from '../util'
-import type { ProcessorMessage } from '../types'
+import type { ProcessorMessage, RecordingManifest } from '../types'
+
+let livePreviewUrl = ''
 
 export async function requestPreview() {
   const recording = getSelectedRecording()
-  const canvas = document.querySelector<HTMLCanvasElement>('#preview-canvas')
 
-  if (!recording || !state.directory || !canvas) {
+  if (!recording || !state.directory) {
     return
   }
+
+  if (isLiveRecording(recording)) {
+    await requestLivePreview(recording)
+    return
+  }
+
+  clearLivePreview()
+
+  const canvas = document.querySelector<HTMLCanvasElement>('#preview-canvas')
+  if (!canvas) return
 
   try {
     const screenHandle = await state.directory.getFileHandle(recording.screenFile)
@@ -54,7 +65,11 @@ export async function processSelectedRecording() {
   setStatus('Rendering the final composition with WebCodecs...')
 
   const format = finalFormats[state.selectedFormat]
-  const outputFileName = `${recording.id}.composited.${state.includeCamera ? state.selectedCorner : 'screen-only'}.${format.extension}`
+  const includeCamera = !isLiveRecording(recording) && state.includeCamera
+  const outputNameSegment = isLiveRecording(recording)
+    ? 'live'
+    : `composited.${includeCamera ? state.selectedCorner : 'screen-only'}`
+  const outputFileName = `${recording.id}.${outputNameSegment}.${format.extension}`
   const worker = new Worker(new URL('../processingWorker.ts', import.meta.url), { type: 'module' })
   const isOPFS = state.storageKind === 'opfs'
 
@@ -91,7 +106,7 @@ export async function processSelectedRecording() {
         cameraFile: cameraHandle,
         outputFile: outputHandle,
         outputFormat: state.selectedFormat,
-        includeCamera: state.includeCamera,
+        includeCamera,
         corner: state.selectedCorner,
       })
     })
@@ -122,6 +137,27 @@ export async function processSelectedRecording() {
   } finally {
     setProcessingProgress(0)
   }
+}
+
+async function requestLivePreview(recording: RecordingManifest) {
+  const video = document.querySelector<HTMLVideoElement>('#preview-video')
+  if (!video || !state.directory) return
+
+  try {
+    const file = await (await state.directory.getFileHandle(recording.screenFile)).getFile()
+    clearLivePreview()
+    livePreviewUrl = URL.createObjectURL(file)
+    video.src = livePreviewUrl
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Unable to load live recording preview.')
+  }
+}
+
+function clearLivePreview() {
+  if (!livePreviewUrl) return
+
+  URL.revokeObjectURL(livePreviewUrl)
+  livePreviewUrl = ''
 }
 
 function drawPreviewBitmap(bitmap: ImageBitmap) {

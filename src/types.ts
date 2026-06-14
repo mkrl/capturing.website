@@ -1,4 +1,4 @@
-export type AppMode = 'setup' | 'ready' | 'recording' | 'processing'
+export type AppMode = 'setup' | 'ready' | 'recording' | 'live-recording' | 'processing'
 
 export type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
@@ -20,11 +20,13 @@ export type FinalFormat =
 export type StorageKind = 'local' | 'opfs'
 
 export type RecordingStatus = 'recording' | 'finished' | 'processed'
+export type RecordingMode = 'separate-tracks' | 'live'
 
 export type RecordingManifest = {
   id: string
   createdAt: string
   status: RecordingStatus
+  recordingMode?: RecordingMode
   screenFile: string
   cameraFile?: string
   processedFile?: string

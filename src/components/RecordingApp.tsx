@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'preact/hooks'
 import { finalFormats, cornerLabels } from '../constants'
-import { supportsDocumentPictureInPicture, supportsLocalFileSystem, supportsOPFS } from '../capabilities'
+import {
+  htmlInCanvasSupported,
+  supportsDocumentPictureInPicture,
+  supportsLocalFileSystem,
+  supportsOPFS,
+} from '../capabilities'
 import { formatFileSize } from '../util'
+import { isLiveRecording } from '../recordings'
 import { commit, setMode, setNotifyUi, state } from '../state'
 import type { Corner, FinalFormat, FormatDef } from '../types'
+import { LiveRecordingMode } from './LiveRecording'
 import { RecorderPreview } from './RecorderPreview'
 
 export type RecordingAppActions = {
@@ -44,6 +51,10 @@ export function RecordingApp(props: { actions: RecordingAppActions }) {
   }, [])
 
   const statusKind = state.error ? 'status-kind error' : 'status-kind'
+
+  if (state.mode === 'live-recording') {
+    return <LiveRecordingMode />
+  }
 
   return (
     <main class="shell">
@@ -175,6 +186,7 @@ function RecordingMode(props: { actions: RecordingAppActions }) {
 
 function ProcessingMode(props: { actions: RecordingAppActions }) {
   const selected = state.recordings.find((recording) => recording.id === state.selectedRecordingId)
+  const isLive = isLiveRecording(selected)
 
   useEffect(() => {
     void props.actions.requestPreview()
@@ -184,18 +196,24 @@ function ProcessingMode(props: { actions: RecordingAppActions }) {
     <section class="panel processing-grid">
       <div>
         <h2>Processing</h2>
-        <p>Select how the camera feed should be composited into the final screen video.</p>
-        <label class="check">
-          <input type="checkbox" checked={state.includeCamera} disabled={!selected?.cameraFile} onChange={(event) => { state.includeCamera = event.currentTarget.checked; commit(); void props.actions.requestPreview() }} />
-          Include camera feed
-        </label>
-        <div class="corner-grid">
-          {Object.entries(cornerLabels).map(([value, label]) => (
-            <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { state.selectedCorner = value as Corner; commit(); void props.actions.requestPreview() }}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <p>{isLive
+          ? 'This live recording is already composited. Choose the final output format and render it.'
+          : 'Select how the camera feed should be composited into the final screen video.'}</p>
+        {!isLive ? (
+          <>
+            <label class="check">
+              <input type="checkbox" checked={state.includeCamera} disabled={!selected?.cameraFile} onChange={(event) => { state.includeCamera = event.currentTarget.checked; commit(); void props.actions.requestPreview() }} />
+              Include camera feed
+            </label>
+            <div class="corner-grid">
+              {Object.entries(cornerLabels).map(([value, label]) => (
+                <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { state.selectedCorner = value as Corner; commit(); void props.actions.requestPreview() }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
         <label class="field">
           <span>Final format</span>
           <select value={state.selectedFormat} onChange={(event) => { state.selectedFormat = event.currentTarget.value as FinalFormat; commit() }}>
@@ -207,7 +225,9 @@ function ProcessingMode(props: { actions: RecordingAppActions }) {
         <button id="process-video" class="primary" onClick={() => void props.actions.processSelectedRecording()}>Render final video</button>
         <button id="back-to-ready" class="secondary" onClick={() => setMode('ready')}>Back</button>
       </div>
-      <canvas id="preview-canvas" width="960" height="540" />
+      {isLive
+        ? <video id="preview-video" controls playsInline />
+        : <canvas id="preview-canvas" width="960" height="540" />}
     </section>
   )
 }
@@ -216,7 +236,12 @@ function ReadyMode(props: { actions: RecordingAppActions }) {
   return (
     <>
       <section class="panel controls">
-        <button id="start-recording" class="primary start-recording-button" onClick={() => void props.actions.prepareRecording()}>Start</button>
+        <div class="recording-mode-buttons">
+          <button id="start-recording" class="primary recording-mode-button start-recording-button" onClick={() => void props.actions.prepareRecording()}>Start</button>
+          {htmlInCanvasSupported ? (
+            <button id="start-live-recording" class="primary recording-mode-button live-recording-button" onClick={() => setMode('live-recording')}>Live</button>
+          ) : null}
+        </div>
         <div class="controls-options">
           <label class="check">
             <input type="checkbox" checked={state.cameraEnabled} onChange={(event) => { state.cameraEnabled = event.currentTarget.checked; commit() }} />
@@ -250,10 +275,10 @@ function RecordingsList(props: { actions: RecordingAppActions }) {
         <article class={`recording-card ${state.selectedRecordingId === recording.id ? 'selected' : ''}`}>
           <div>
             <strong>{recording.id}</strong>
-            <span>{recording.status} · {formatFileSize(recording.totalSize)}{recording.cameraFile ? ' · camera captured' : ''}{recording.microphone ? ' · microphone captured' : ''}</span>
+            <span>{recording.status} · {isLiveRecording(recording) ? 'live recording · ' : ''}{formatFileSize(recording.totalSize)}{recording.cameraFile ? ' · camera captured' : ''}{recording.microphone ? ' · microphone captured' : ''}</span>
           </div>
           <div class="recording-card-actions">
-            <button class="secondary select-recording" onClick={() => { state.selectedRecordingId = recording.id; state.includeCamera = Boolean(recording.cameraFile); setMode('processing'); void props.actions.requestPreview() }}>Process</button>
+            <button class="secondary select-recording" onClick={() => { state.selectedRecordingId = recording.id; state.includeCamera = !isLiveRecording(recording) && Boolean(recording.cameraFile); setMode('processing'); void props.actions.requestPreview() }}>Process</button>
             <button class="danger delete-recording" title="Delete all files for this recording" onClick={() => void props.actions.deleteRecording(recording.id)}>Delete</button>
           </div>
         </article>

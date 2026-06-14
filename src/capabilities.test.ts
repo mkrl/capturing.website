@@ -1,9 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
-import { detectSupportedFormats, getMediaRecorderMimeType, supportsMediaRecorderPipeline } from './capabilities'
+import {
+  detectSupportedFormats,
+  getMediaRecorderMimeType,
+  htmlInCanvasSupported,
+  supportsMediaRecorderPipeline,
+} from './capabilities'
 import { state } from './state'
 import { FakeMediaRecorder, installFakeMediaRecorder } from './test/testUtils'
 
 describe('browser capability detection', () => {
+  it('detects html-in-canvas support from the canvas 2d prototype', () => {
+    const expected =
+      typeof CanvasRenderingContext2D !== 'undefined' &&
+      ('drawElementImage' in CanvasRenderingContext2D.prototype ||
+        'drawElement' in CanvasRenderingContext2D.prototype)
+
+    expect(htmlInCanvasSupported).toBe(expected)
+  })
+
   it('chooses the best supported MediaRecorder MIME type', () => {
     installFakeMediaRecorder()
     FakeMediaRecorder.supportedMimeTypes = new Set(['video/webm;codecs=vp8,opus', 'video/webm'])
