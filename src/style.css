@@ -656,15 +656,18 @@ h2 {
   --live-camera-shadow-offset-x: 0px;
   --live-camera-shadow-offset-y: 12px;
   --live-camera-border-radius: 34px;
+  --live-camera-margin: 24px;
+  --live-camera-size: clamp(220px, 28vmin, calc(100vmin - 48px));
 
   position: absolute;
-  aspect-ratio: 1 / 1;
   background: transparent;
   border: var(--live-camera-border-width) solid var(--live-camera-border-color);
   border-radius: var(--live-camera-border-radius);
+  box-sizing: border-box;
   box-shadow: var(--live-camera-shadow-offset-x) var(--live-camera-shadow-offset-y) var(--live-camera-shadow-blur) var(--live-camera-shadow-color);
+  height: var(--live-camera-size);
   overflow: hidden;
-  width: clamp(220px, 28vmin, calc(100vmin - 48px));
+  width: var(--live-camera-size);
 }
 
 #live-camera-frame.hidden {
@@ -678,26 +681,28 @@ h2 {
   height: 100%;
   object-fit: cover;
   opacity: 0;
+  user-select: none;
+  pointer-events: none;
 }
 
 .live-camera-top-left {
-  top: 24px;
-  left: 24px;
+  top: var(--live-camera-margin);
+  left: var(--live-camera-margin);
 }
 
 .live-camera-top-right {
-  top: 24px;
-  right: 24px;
+  top: var(--live-camera-margin);
+  left: calc(100% - var(--live-camera-size) - var(--live-camera-margin));
 }
 
 .live-camera-bottom-left {
-  bottom: 24px;
-  left: 24px;
+  top: calc(100% - var(--live-camera-size) - var(--live-camera-margin));
+  left: var(--live-camera-margin);
 }
 
 .live-camera-bottom-right {
-  right: 24px;
-  bottom: 24px;
+  top: calc(100% - var(--live-camera-size) - var(--live-camera-margin));
+  left: calc(100% - var(--live-camera-size) - var(--live-camera-margin));
 }
 
 .live-settings {

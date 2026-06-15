@@ -145,11 +145,13 @@ describe('RecordingApp UI scenarios', () => {
     state.selectedCorner = 'bottom-right'
     preactRender(<RecordingApp actions={createActions()} />, root)
 
+    expect(root.querySelector('#live-camera-frame')?.classList.contains('live-camera-bottom-right')).toBe(true)
     root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
     root.querySelectorAll<HTMLButtonElement>('.live-corner-grid .corner')[0]?.click()
 
     expect(state.cameraEnabled).toBe(false)
     expect(state.selectedCorner).toBe('top-left')
+    expect(root.querySelector('#live-camera-frame')?.classList.contains('live-camera-top-left')).toBe(true)
   })
 
   it('shows live recordings without camera positioning controls', () => {

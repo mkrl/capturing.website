@@ -111,7 +111,7 @@ export function LiveRecordingMode() {
           <span class="label">Camera position</span>
           <div class="corner-grid live-corner-grid">
             {Object.entries(cornerLabels).map(([value, label]) => (
-              <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { state.selectedCorner = value as Corner; commit() }}>
+              <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { setLiveCameraCorner(value as Corner, frameRef.current) }}>
                 {label}
               </button>
             ))}
@@ -128,6 +128,20 @@ function stopLiveCamera(video: HTMLVideoElement | null, stream: MediaStream | un
   if (video) {
     video.pause()
     video.srcObject = null
+  }
+}
+
+function setLiveCameraCorner(corner: Corner, cameraFrame: HTMLDivElement | null) {
+  state.selectedCorner = corner
+  syncLiveCameraCornerClass(cameraFrame, corner)
+  commit()
+}
+
+function syncLiveCameraCornerClass(cameraFrame: HTMLDivElement | null, corner: Corner) {
+  if (!cameraFrame) return
+
+  for (const value of Object.keys(cornerLabels)) {
+    cameraFrame.classList.toggle(`live-camera-${value}`, value === corner)
   }
 }
 
@@ -158,7 +172,7 @@ function drawLiveRecordingCanvas(
     return
   }
 
-  const cameraFrameRect = getCanvasRelativeRect(canvas, cameraFrame)
+  const cameraFrameRect = getCameraFrameRect(canvas, cameraFrame, state.selectedCorner)
 
   if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
     drawLiveVideoInFrame(context, video, getCameraContentRect(cameraFrame, cameraFrameRect), getComputedStyle(video).objectFit)
@@ -189,10 +203,16 @@ function drawCameraFrame(
   cameraFrame: HTMLDivElement,
   cameraFrameRect: CanvasRelativeRect,
 ) {
+  let transform: DOMMatrix | undefined
+
   if (context.drawElementImage) {
-    context.drawElementImage(cameraFrame, cameraFrameRect.x, cameraFrameRect.y, cameraFrameRect.width, cameraFrameRect.height)
+    transform = context.drawElementImage(cameraFrame, cameraFrameRect.x, cameraFrameRect.y, cameraFrameRect.width, cameraFrameRect.height)
   } else {
-    context.drawElement?.(cameraFrame, cameraFrameRect.x, cameraFrameRect.y, cameraFrameRect.width, cameraFrameRect.height)
+    transform = context.drawElement?.(cameraFrame, cameraFrameRect.x, cameraFrameRect.y, cameraFrameRect.width, cameraFrameRect.height)
+  }
+
+  if (transform) {
+    cameraFrame.style.transform = transform.toString()
   }
 }
 
@@ -263,13 +283,15 @@ function getCameraContentRect(cameraFrame: HTMLDivElement, cameraFrameRect: Canv
   return { x, y, width, height, radius }
 }
 
-function getCanvasRelativeRect(canvas: HTMLCanvasElement, element: HTMLElement): CanvasRelativeRect {
-  const canvasRect = canvas.getBoundingClientRect()
+function getCameraFrameRect(canvas: HTMLCanvasElement, element: HTMLElement, corner: Corner): CanvasRelativeRect {
   const elementRect = element.getBoundingClientRect()
+  const margin = getCssPixel(getComputedStyle(element).getPropertyValue('--live-camera-margin'))
+  const right = Math.max(margin, canvas.clientWidth - elementRect.width - margin)
+  const bottom = Math.max(margin, canvas.clientHeight - elementRect.height - margin)
 
   return {
-    x: elementRect.left - canvasRect.left,
-    y: elementRect.top - canvasRect.top,
+    x: corner.endsWith('right') ? right : margin,
+    y: corner.startsWith('bottom') ? bottom : margin,
     width: elementRect.width,
     height: elementRect.height,
   }
