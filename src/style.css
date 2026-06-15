@@ -668,6 +668,7 @@ h2 {
   height: var(--live-camera-size);
   overflow: hidden;
   width: var(--live-camera-size);
+  transition: all 0.3s ease;
 }
 
 #live-camera-frame.hidden {
