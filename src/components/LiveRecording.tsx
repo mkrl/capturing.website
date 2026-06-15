@@ -5,6 +5,7 @@ import type { Corner } from '../types'
 
 export function LiveRecordingMode() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | undefined>(undefined)
 
@@ -51,10 +52,11 @@ export function LiveRecordingMode() {
 
   useEffect(() => {
     const canvas = canvasRef.current
+    const cameraFrame = frameRef.current
     const video = videoRef.current
     const context = canvas?.getContext('2d')
 
-    if (!canvas || !video || !context) return
+    if (!canvas || !cameraFrame || !video || !context) return
 
     let frame = 0
     const resizeObserver = new ResizeObserver(() => {
@@ -63,11 +65,10 @@ export function LiveRecordingMode() {
     })
 
     const draw = () => {
-      drawLiveRecordingCanvas(canvas, context, video)
+      drawLiveRecordingCanvas(canvas, context, cameraFrame, video)
     }
 
     const requestFrame = () => {
-      syncLiveCameraLayout(canvas, video)
       draw()
       canvas.requestPaint?.()
       frame = window.requestAnimationFrame(requestFrame)
@@ -92,7 +93,13 @@ export function LiveRecordingMode() {
   return (
     <main class="live-recording-screen">
       <canvas id="live-recording-canvas" ref={canvasRef} layoutsubtree>
-        <video id="live-camera-video" ref={videoRef} autoplay muted playsInline />
+        <div
+          id="live-camera-frame"
+          class={`live-camera-frame live-camera-${state.selectedCorner} ${state.cameraEnabled ? '' : 'hidden'}`}
+          ref={frameRef}
+        >
+          <video id="live-camera-video" ref={videoRef} autoplay muted playsInline />
+        </div>
       </canvas>
       <div class="live-settings">
         <button id="live-settings-button" class="secondary live-settings-button" type="button">Settings</button>
@@ -132,44 +139,68 @@ function resizeLiveCanvas(canvas: HTMLCanvasElement) {
   if (canvas.height !== height) canvas.height = height
 }
 
-function drawLiveRecordingCanvas(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D, video: HTMLVideoElement) {
+function drawLiveRecordingCanvas(
+  canvas: HTMLCanvasElement,
+  context: CanvasRenderingContext2D,
+  cameraFrame: HTMLDivElement,
+  video: HTMLVideoElement,
+) {
   const width = canvas.clientWidth
   const height = canvas.clientHeight
   const pixelRatio = window.devicePixelRatio || 1
-  const camera = syncLiveCameraLayout(canvas, video)
 
   context.reset()
   context.scale(pixelRatio, pixelRatio)
   context.fillStyle = '#111111'
   context.fillRect(0, 0, width, height)
 
-  if (!camera || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+  if (!state.cameraEnabled || !cameraFrame.offsetWidth || !cameraFrame.offsetHeight) {
     return
   }
 
-  drawVideoCover(context, video, camera)
-}
+  const cameraFrameRect = getCanvasRelativeRect(canvas, cameraFrame)
 
-function syncLiveCameraLayout(canvas: HTMLCanvasElement, video: HTMLVideoElement) {
-  if (!state.cameraEnabled) {
-    video.style.transform = ''
-    video.style.width = '0'
-    video.style.height = '0'
-    return undefined
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    drawLiveVideoInFrame(context, video, getCameraContentRect(cameraFrame, cameraFrameRect), getComputedStyle(video).objectFit)
   }
 
-  const camera = getLiveCameraRect(canvas.clientWidth, canvas.clientHeight, state.selectedCorner)
-  video.style.width = `${camera.width}px`
-  video.style.height = `${camera.height}px`
-  video.style.transform = `translate(${camera.x}px, ${camera.y}px)`
-
-  return camera
+  drawCameraFrame(context, cameraFrame, cameraFrameRect)
 }
 
-function drawVideoCover(
+function drawLiveVideoInFrame(
+  context: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  camera: CameraContentRect,
+  objectFit: string,
+) {
+  context.save()
+  context.beginPath()
+  context.roundRect(camera.x, camera.y, camera.width, camera.height, camera.radius)
+  context.clip()
+  drawLiveVideoContent(context, video, camera, objectFit)
+  context.restore()
+}
+
+type CameraContentRect = { x: number; y: number; width: number; height: number; radius: number }
+type CanvasRelativeRect = { x: number; y: number; width: number; height: number }
+
+function drawCameraFrame(
+  context: CanvasRenderingContext2D,
+  cameraFrame: HTMLDivElement,
+  cameraFrameRect: CanvasRelativeRect,
+) {
+  if (context.drawElementImage) {
+    context.drawElementImage(cameraFrame, cameraFrameRect.x, cameraFrameRect.y, cameraFrameRect.width, cameraFrameRect.height)
+  } else {
+    context.drawElement?.(cameraFrame, cameraFrameRect.x, cameraFrameRect.y, cameraFrameRect.width, cameraFrameRect.height)
+  }
+}
+
+function drawLiveVideoContent(
   context: CanvasRenderingContext2D,
   video: HTMLVideoElement,
   camera: { x: number; y: number; width: number; height: number },
+  objectFit: string,
 ) {
   const sourceWidth = video.videoWidth || camera.width
   const sourceHeight = video.videoHeight || camera.height
@@ -179,8 +210,20 @@ function drawVideoCover(
   let sourceY = 0
   let croppedWidth = sourceWidth
   let croppedHeight = sourceHeight
+  let targetX = camera.x
+  let targetY = camera.y
+  let targetWidth = camera.width
+  let targetHeight = camera.height
 
-  if (sourceRatio > targetRatio) {
+  if (objectFit === 'contain') {
+    if (sourceRatio > targetRatio) {
+      targetHeight = camera.width / sourceRatio
+      targetY = camera.y + (camera.height - targetHeight) / 2
+    } else {
+      targetWidth = camera.height * sourceRatio
+      targetX = camera.x + (camera.width - targetWidth) / 2
+    }
+  } else if (sourceRatio > targetRatio) {
     croppedWidth = sourceHeight * targetRatio
     sourceX = (sourceWidth - croppedWidth) / 2
   } else {
@@ -194,26 +237,45 @@ function drawVideoCover(
     sourceY,
     croppedWidth,
     croppedHeight,
-    camera.x,
-    camera.y,
-    camera.width,
-    camera.height,
+    targetX,
+    targetY,
+    targetWidth,
+    targetHeight,
   )
 }
 
-function getLiveCameraRect(width: number, height: number, corner: Corner) {
-  const margin = 24
-  const cameraWidth = Math.min(Math.max(220, width * 0.24), Math.max(220, width - margin * 2))
-  const cameraHeight = cameraWidth * 9 / 16
-  const left = margin
-  const right = Math.max(margin, width - cameraWidth - margin)
-  const top = margin
-  const bottom = Math.max(margin, height - cameraHeight - margin)
+function getCameraContentRect(cameraFrame: HTMLDivElement, cameraFrameRect: CanvasRelativeRect) {
+  const style = getComputedStyle(cameraFrame)
+  const borderLeft = getCssPixel(style.borderLeftWidth)
+  const borderRight = getCssPixel(style.borderRightWidth)
+  const borderTop = getCssPixel(style.borderTopWidth)
+  const borderBottom = getCssPixel(style.borderBottomWidth)
+  const paddingLeft = getCssPixel(style.paddingLeft)
+  const paddingRight = getCssPixel(style.paddingRight)
+  const paddingTop = getCssPixel(style.paddingTop)
+  const paddingBottom = getCssPixel(style.paddingBottom)
+  const x = cameraFrameRect.x + borderLeft + paddingLeft
+  const y = cameraFrameRect.y + borderTop + paddingTop
+  const width = Math.max(0, cameraFrameRect.width - borderLeft - borderRight - paddingLeft - paddingRight)
+  const height = Math.max(0, cameraFrameRect.height - borderTop - borderBottom - paddingTop - paddingBottom)
+  const radius = Math.max(0, getCssPixel(style.borderTopLeftRadius) - Math.max(borderLeft, borderTop))
+
+  return { x, y, width, height, radius }
+}
+
+function getCanvasRelativeRect(canvas: HTMLCanvasElement, element: HTMLElement): CanvasRelativeRect {
+  const canvasRect = canvas.getBoundingClientRect()
+  const elementRect = element.getBoundingClientRect()
 
   return {
-    x: corner.endsWith('right') ? right : left,
-    y: corner.startsWith('bottom') ? bottom : top,
-    width: cameraWidth,
-    height: cameraHeight,
+    x: elementRect.left - canvasRect.left,
+    y: elementRect.top - canvasRect.top,
+    width: elementRect.width,
+    height: elementRect.height,
   }
+}
+
+function getCssPixel(value: string) {
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
 }
