@@ -1,4 +1,4 @@
-export type AppMode = 'setup' | 'ready' | 'recording' | 'live-recording' | 'processing'
+export type AppMode = 'setup' | 'ready' | 'live-recording' | 'processing'
 
 export type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
@@ -20,23 +20,16 @@ export type FinalFormat =
 export type StorageKind = 'local' | 'opfs'
 
 export type RecordingStatus = 'recording' | 'finished' | 'processed'
-export type RecordingMode = 'separate-tracks' | 'live'
 
 export type RecordingManifest = {
   id: string
   createdAt: string
   status: RecordingStatus
-  recordingMode?: RecordingMode
+  recordingMode: 'live'
   screenFile: string
-  cameraFile?: string
   processedFile?: string
   microphone?: boolean
   screen: {
-    width: number
-    height: number
-    frameRate: number
-  }
-  camera?: {
     width: number
     height: number
     frameRate: number
@@ -60,7 +53,6 @@ export type RecorderMessage =
   | { type: 'stopped'; frameCounts: Record<string, number> }
 
 export type ProcessorMessage =
-  | { type: 'preview'; bitmap: ImageBitmap }
   | { type: 'processed'; fileName: string }
   | { type: 'progress'; value: number }
   | { type: 'error'; message: string }
@@ -69,34 +61,15 @@ export type RecordingPump = {
   stop(): void
 }
 
-export type MediaRecorderFileWriter = {
-  recorder: MediaRecorder
-  writable: FileSystemWritableFileStream
-  pending: Promise<void>
-}
-
-export type PreparedCapture = {
-  screenStream: MediaStream
-  cameraStream?: MediaStream
-  microphoneStream?: MediaStream
-  screenTrack: MediaStreamTrack
-  cameraTrack?: MediaStreamTrack
-  microphoneTrack?: MediaStreamTrack
-  screenSettings: MediaTrackSettings
-  cameraSettings?: MediaTrackSettings
-}
-
 export type ActiveRecording = {
   id: string
   manifest: RecordingManifest
-  pipeline: 'webcodecs' | 'mediarecorder'
-  worker?: Worker
+  worker: Worker
   screenStream: MediaStream
   cameraStream?: MediaStream
   microphoneStream?: MediaStream
   readers: Array<ReadableStreamDefaultReader<VideoFrame> | ReadableStreamDefaultReader<AudioData>>
   fallbackPumps?: RecordingPump[]
-  mediaRecorders?: MediaRecorderFileWriter[]
   startedAt: number
   isPaused: boolean
   pausedAt?: number

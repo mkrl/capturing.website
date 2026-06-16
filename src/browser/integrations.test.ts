@@ -11,8 +11,8 @@ describe('browser integrations', () => {
       id: 'recording-launch',
       createdAt: '2026-06-03T12:00:00.000Z',
       status: 'finished',
+      recordingMode: 'live',
       screenFile: 'screen.webm',
-      cameraFile: 'camera.webm',
       screen: { width: 1280, height: 720, frameRate: 30 },
     }
     Object.defineProperty(window, 'launchQueue', {
@@ -24,7 +24,6 @@ describe('browser integrations', () => {
     consumer?.({ files: [new FakeFileHandle('recording-launch.recordthing', JSON.stringify(manifest))] })
 
     await vi.waitFor(() => expect(state.selectedRecordingId).toBe('recording-launch'))
-    expect(state.includeCamera).toBe(true)
     expect(state.mode).toBe('setup')
     expect(state.status).toContain('Select its recording folder')
   })

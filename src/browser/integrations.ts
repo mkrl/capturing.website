@@ -1,5 +1,5 @@
 import { requestPreview } from '../processing/actions'
-import { isLiveRecording, upsertRecordingManifest } from '../recordings'
+import { upsertRecordingManifest } from '../recordings'
 import { clearMessages, setError, setMode, setStatus, state } from '../state'
 import { isRecordingManifestFileName } from '../util'
 import type { RecordingManifest } from '../types'
@@ -38,7 +38,6 @@ async function openLaunchedRecordingManifest(handle: FileSystemFileHandle) {
     const manifest = JSON.parse(await (await handle.getFile()).text()) as RecordingManifest
     upsertRecordingManifest(manifest)
     state.selectedRecordingId = manifest.id
-    state.includeCamera = !isLiveRecording(manifest) && Boolean(manifest.cameraFile)
 
     if (!state.directory) {
       setMode('setup')

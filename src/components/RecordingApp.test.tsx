@@ -10,7 +10,6 @@ function createActions(): RecordingAppActions {
     chooseFolder: vi.fn(() => Promise.resolve()),
     chooseOPFSStorage: vi.fn(() => Promise.resolve()),
     restoreSavedDirectory: vi.fn(() => Promise.resolve()),
-    prepareRecording: vi.fn(() => Promise.resolve()),
     startRecording: vi.fn(() => Promise.resolve()),
     stopRecording: vi.fn(() => Promise.resolve()),
     pauseRecording: vi.fn(),
@@ -56,8 +55,8 @@ describe('RecordingApp UI scenarios', () => {
       id: 'recording-ui',
       createdAt: '2026-06-03T12:00:00.000Z',
       status: 'finished',
+      recordingMode: 'live',
       screenFile: 'screen.webm',
-      cameraFile: 'camera.webm',
       microphone: true,
       screen: { width: 1280, height: 720, frameRate: 30 },
       totalSize: 2048,
@@ -69,18 +68,18 @@ describe('RecordingApp UI scenarios', () => {
 
     expect(state.mode).toBe('processing')
     expect(state.selectedRecordingId).toBe('recording-ui')
-    expect(state.includeCamera).toBe(true)
     expect(actions.requestPreview).toHaveBeenCalledOnce()
   })
 
-  it('shows the live recording entry', () => {
+  it('uses Start as the live recording entry', () => {
     const { root } = renderApp()
     state.mode = 'ready'
     preactRender(<RecordingApp actions={createActions()} />, root)
 
-    const liveButton = root.querySelector<HTMLButtonElement>('#start-live-recording')
-    expect(liveButton).toBeInstanceOf(HTMLButtonElement)
-    liveButton?.click()
+    const startButton = root.querySelector<HTMLButtonElement>('#start-recording')
+    expect(startButton).toBeInstanceOf(HTMLButtonElement)
+    expect(root.querySelector('#start-live-recording')).toBeNull()
+    startButton?.click()
     expect(state.mode).toBe('live-recording')
   })
 
@@ -196,7 +195,7 @@ describe('RecordingApp UI scenarios', () => {
     expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-top-left')).toBe(true)
   })
 
-  it('shows live recordings without camera positioning controls', () => {
+  it('shows processing without camera positioning controls', () => {
     const { root } = renderApp()
     state.mode = 'processing'
     state.recordings = [{
@@ -212,19 +211,9 @@ describe('RecordingApp UI scenarios', () => {
     preactRender(<RecordingApp actions={createActions()} />, root)
 
     expect(root.querySelector('#preview-video')).toBeInstanceOf(HTMLVideoElement)
-    expect(root.querySelector('#preview-canvas')).toBeNull()
+    expect(root.querySelector('.corner-grid')).toBeNull()
     expect(root.textContent).not.toContain('Include camera feed')
+    expect(root.textContent).not.toContain('Camera position')
     expect(root.textContent).toContain('Final format')
-  })
-
-  it('starts recording from the prepared recording controls', () => {
-    const { root, actions } = renderApp()
-    state.mode = 'recording'
-    preactRender(<RecordingApp actions={actions} />, root)
-
-    root.querySelector<HTMLButtonElement>('.record-toggle')?.click()
-
-    expect(root.textContent).toContain('Ready to record')
-    expect(actions.startRecording).toHaveBeenCalledOnce()
   })
 })

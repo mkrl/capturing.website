@@ -132,41 +132,6 @@ export function installFakeMediaStream() {
   vi.stubGlobal('MediaStream', FakeMediaStream)
 }
 
-export class FakeMediaRecorder extends EventTarget {
-  state: RecordingState = 'inactive'
-  static supportedMimeTypes = new Set(['video/webm'])
-
-  static isTypeSupported(mimeType: string) {
-    return this.supportedMimeTypes.has(mimeType)
-  }
-
-  start() {
-    this.state = 'recording'
-  }
-
-  pause() {
-    this.state = 'paused'
-  }
-
-  resume() {
-    this.state = 'recording'
-  }
-
-  requestData() {
-    this.dispatchEvent(new BlobEvent('dataavailable', { data: new Blob(['chunk'], { type: 'video/webm' }) }))
-  }
-
-  stop() {
-    this.state = 'inactive'
-    this.dispatchEvent(new Event('stop'))
-  }
-}
-
-export function installFakeMediaRecorder() {
-  FakeMediaRecorder.supportedMimeTypes = new Set(['video/webm'])
-  vi.stubGlobal('MediaRecorder', FakeMediaRecorder)
-}
-
 export function createVideoTrack(settings: MediaTrackSettings = {}) {
   return new FakeMediaStreamTrack('video', settings)
 }
@@ -184,7 +149,6 @@ export function resetAppState() {
   state.savedDirectory = undefined
   state.cameraEnabled = true
   state.microphoneEnabled = true
-  state.preparedCapture = undefined
   state.recording = undefined as ActiveRecording | undefined
   state.pipWindow = null
   state.recordings = [] as RecordingListItem[]
@@ -192,7 +156,6 @@ export function resetAppState() {
   state.selectedCorner = 'bottom-right'
   state.selectedFormat = 'mp4-avc'
   state.supportedFormats = new Set<FinalFormat>()
-  state.includeCamera = true
   state.status = 'Checking saved folder permission...'
   state.error = ''
   state.processingProgress = 0

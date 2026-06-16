@@ -8,8 +8,8 @@ const manifest: RecordingManifest = {
   id: 'recording-20260603T120000Z',
   createdAt: '2026-06-03T12:00:00.000Z',
   status: 'finished',
+  recordingMode: 'live',
   screenFile: 'screen.webm',
-  cameraFile: 'camera.webm',
   screen: { width: 1920, height: 1080, frameRate: 30 },
 }
 
@@ -18,7 +18,6 @@ describe('recording manifest and folder actions', () => {
     const directory = new FakeDirectoryHandle()
     directory.addJson('recording-20260603T120000Z.recordthing', manifest)
     directory.addFile('screen.webm', 'screen-data')
-    directory.addFile('camera.webm', 'camera-data')
     state.directory = directory
 
     await refreshRecordings()
@@ -39,14 +38,13 @@ describe('recording manifest and folder actions', () => {
     expect(await (await directory.getFileHandle('recording-20260603T120000Z.recordthing')).getFile()).toBeInstanceOf(File)
 
     directory.addFile('screen.webm', 'screen-data')
-    directory.addFile('camera.webm', 'camera-data')
     directory.addFile('final.mp4', 'final-data')
 
     await deleteRecording(manifest.id)
 
     expect(state.recordings).toEqual([])
     expect(state.selectedRecordingId).toBe('')
-    expect(state.status).toBe(`Deleted 4 files for recording ${manifest.id}.`)
+    expect(state.status).toBe(`Deleted 3 files for recording ${manifest.id}.`)
   })
 
   it('upserts launched manifests without losing existing size metadata', () => {

@@ -17,17 +17,17 @@ type PipWindowActions = {
   resumeRecording: () => void
 }
 
-export type PipWindowMode = 'recording-controls' | 'live-screen-share'
+export type PipWindowMode = 'live-screen-share'
 
 let actions: PipWindowActions | undefined
-let pipWindowMode: PipWindowMode = 'recording-controls'
+let pipWindowMode: PipWindowMode = 'live-screen-share'
 
 export function initializePipWindow(pipActions: PipWindowActions) {
   actions = pipActions
   setCommitSideEffect(renderPipWindowContent)
 }
 
-export async function openPipWindow(mode: PipWindowMode = 'recording-controls') {
+export async function openPipWindow(mode: PipWindowMode = 'live-screen-share') {
   pipWindowMode = mode
 
   if (!supportsDocumentPictureInPicture()) {
@@ -72,7 +72,6 @@ export async function openPipWindow(mode: PipWindowMode = 'recording-controls') 
         stopLiveScreenStream()
       }
       state.pipWindow = null
-      pipWindowMode = 'recording-controls'
       commit()
     }
 
@@ -91,7 +90,6 @@ export function closePipWindow() {
   if (state.pipWindow) {
     state.pipWindow.close()
     state.pipWindow = null
-    pipWindowMode = 'recording-controls'
   }
 }
 
@@ -100,34 +98,7 @@ function renderPipWindowContent() {
   const container = pip?.document.getElementById('pip-root')
   if (!pip || !container || !actions) return
 
-  if (pipWindowMode === 'live-screen-share') {
-    preactRender(<LivePipRecorder />, container)
-    return
-  }
-
-  const isRecording = Boolean(state.recording)
-  const cameraStream = state.preparedCapture?.cameraStream ?? state.recording?.cameraStream
-
-  preactRender(
-    <RecorderPreview
-      rootClass="floating-recorder"
-      stream={cameraStream}
-      isRecording={isRecording}
-      isPaused={state.recording?.isPaused}
-      startedAt={state.recording?.startedAt}
-      pausedDuration={state.recording?.pausedDuration}
-      pausedAt={state.recording?.pausedAt}
-      onToggle={() => {
-        if (state.recording) void actions?.stopRecording()
-        else void actions?.startRecording()
-      }}
-      onPauseToggle={() => {
-        if (state.recording?.isPaused) actions?.resumeRecording()
-        else actions?.pauseRecording()
-      }}
-    />,
-    container,
-  )
+  preactRender(<LivePipRecorder />, container)
 }
 
 function LivePipRecorder() {

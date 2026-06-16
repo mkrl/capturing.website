@@ -363,12 +363,6 @@ h2 {
   padding: 0;
 }
 
-.recording-mode-buttons {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-  min-height: 100%;
-}
-
 .recording-mode-button {
   width: 100%;
   min-height: 100%;
@@ -377,10 +371,6 @@ h2 {
   letter-spacing: -0.06em;
   line-height: 0.9;
   text-align: center;
-}
-
-.live-recording-button {
-  border-left: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 .controls-options {
@@ -433,26 +423,11 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-.recorder-grid,
 .processing-grid {
   display: grid;
   grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
   gap: 16px;
   height: 100%;
-}
-
-.prepared-recorder-grid {
-  align-items: stretch;
-}
-
-.prepared-preview-panel {
-  display: grid;
-  min-height: 0;
-  place-items: center;
-}
-
-.mb {
-  margin-bottom: 16px;
 }
 
 .recording-dot {
@@ -471,8 +446,6 @@ h2 {
   border-radius: 50%;
 }
 
-#camera-preview,
-#preview-canvas,
 #preview-video {
   display: block;
   width: 100%;
@@ -483,11 +456,6 @@ h2 {
   border: 1px solid var(--line);
 }
 
-#camera-preview.hidden {
-  display: none;
-}
-
-#preview-canvas,
 #preview-video {
   aspect-ratio: 16 / 9;
   max-height: calc(100dvh - 66px);
@@ -806,8 +774,6 @@ h2 {
     grid-template-columns: 1fr;
   }
 
-  #camera-preview,
-  #preview-canvas,
   #preview-video {
     height: auto;
   }
@@ -832,10 +798,6 @@ h2 {
 
   .controls {
     grid-template-columns: 1fr;
-  }
-
-  .recording-mode-buttons {
-    min-height: 220px;
   }
 
   .controls-options {

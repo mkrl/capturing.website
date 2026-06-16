@@ -3,14 +3,15 @@ import {
   AudioSampleSink,
   AudioSampleSource,
   BlobSource,
-  CanvasSource,
   Input,
   MkvOutputFormat,
   Mp4OutputFormat,
   Output,
   QUALITY_HIGH,
   StreamTarget,
+  VideoSample,
   VideoSampleSink,
+  VideoSampleSource,
   WebMOutputFormat,
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
@@ -20,29 +21,16 @@ import {
   type StreamTargetChunk,
   type VideoCodec,
 } from 'mediabunny'
-import type { Corner, FinalFormat } from './types'
+import type { FinalFormat } from './types'
 
 type MediabunnyFormat = Exclude<FinalFormat, 'ivf-vp8'>
-
-type PreviewMessage = {
-  type: 'preview'
-  screenFile: FileSystemFileHandle
-  cameraFile?: FileSystemFileHandle
-  includeCamera: boolean
-  corner: Corner
-}
 
 type ProcessMessage = {
   type: 'process'
   screenFile: FileSystemFileHandle
-  cameraFile?: FileSystemFileHandle
   outputFile: FileSystemFileHandle
   outputFormat: FinalFormat
-  includeCamera: boolean
-  corner: Corner
 }
-
-type WorkerMessage = PreviewMessage | ProcessMessage
 
 type IvfFrame = {
   data: Uint8Array
@@ -65,93 +53,108 @@ type LoadedVideo = {
 }
 
 type WorkerScope = {
-  postMessage(message: unknown, transfer?: Transferable[]): void
-  onmessage: ((event: MessageEvent<WorkerMessage>) => void) | null
+  postMessage(message: unknown): void
+  onmessage: ((event: MessageEvent<ProcessMessage>) => void) | null
 }
 
 const workerSelf = self as unknown as WorkerScope
 
-workerSelf.onmessage = (event: MessageEvent<WorkerMessage>) => {
+workerSelf.onmessage = (event: MessageEvent<ProcessMessage>) => {
   void handleMessage(event.data)
 }
 
-async function handleMessage(message: WorkerMessage) {
+async function handleMessage(message: ProcessMessage) {
   try {
-    if (message.type === 'preview') {
-      const screenFile = await message.screenFile.getFile()
-      const cameraFile = message.cameraFile ? await message.cameraFile.getFile() : undefined
-      const bitmap = await renderPreview(screenFile, cameraFile, message.includeCamera, message.corner)
-      workerSelf.postMessage({ type: 'preview', bitmap }, [bitmap])
-      return
-    }
-
     const screenFile = await message.screenFile.getFile()
-    const cameraFile = message.cameraFile ? await message.cameraFile.getFile() : undefined
-    const outputFile = message.outputFile
-    await processVideo(screenFile, cameraFile, outputFile, message.outputFormat, message.includeCamera, message.corner)
-    workerSelf.postMessage({ type: 'processed', fileName: outputFile.name })
+    await processVideo(screenFile, message.outputFile, message.outputFormat)
+    workerSelf.postMessage({ type: 'processed', fileName: message.outputFile.name })
   } catch (error) {
     workerSelf.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Processing failed.' })
   }
 }
 
-async function renderPreview(screenFile: File, cameraFile: File | undefined, includeCamera: boolean, corner: Corner) {
-  const screen = await loadVideo(screenFile, 1)
-  const camera = cameraFile ? await loadVideo(cameraFile, 1) : undefined
-  const [screenFrame] = screen.frames
-  const [cameraFrame] = camera && includeCamera ? camera.frames : []
-
-  if (!screenFrame) {
-    throw new Error('The selected screen recording has no decodable frames.')
-  }
-
-  const canvas = new OffscreenCanvas(960, Math.round((960 / screen.width) * screen.height))
-  const context = canvas.getContext('2d')
-  if (!context) {
-    throw new Error('Canvas rendering is unavailable.')
-  }
-
-  drawComposite(context, canvas.width, canvas.height, screenFrame, cameraFrame, corner)
-  screenFrame.close()
-  cameraFrame?.close()
-  return canvas.transferToImageBitmap()
-}
-
 async function processVideo(
   screenFile: File,
-  cameraFile: File | undefined,
   outputFile: FileSystemFileHandle,
   outputFormat: FinalFormat,
-  includeCamera: boolean,
-  corner: Corner,
 ) {
   const screen = await loadVideo(screenFile)
   const audioSamples = outputFormat !== 'ivf-vp8' ? await loadAudio(screenFile) : []
-  const camera = cameraFile && includeCamera ? await loadVideo(cameraFile) : undefined
-  const cameraFrames = camera?.frames ?? []
-  const screenFrames = screen.frames
-  const canvas = new OffscreenCanvas(screen.width, screen.height)
-  const context = canvas.getContext('2d')
 
-  if (!context) {
-    throw new Error('Canvas rendering is unavailable.')
-  }
-
-  if (outputFormat !== 'ivf-vp8') {
-    await processWithMediabunny(
-      screen,
-      screenFrames,
-      cameraFrames,
-      audioSamples,
-      canvas,
-      context,
-      outputFile,
-      outputFormat,
-      corner,
-    )
+  if (outputFormat === 'ivf-vp8') {
+    await processIvf(screen, outputFile)
     return
   }
 
+  await processWithMediabunny(screen, audioSamples, outputFile, outputFormat)
+}
+
+async function processWithMediabunny(
+  screen: LoadedVideo,
+  audioSamples: AudioSample[],
+  outputFile: FileSystemFileHandle,
+  outputFormat: MediabunnyFormat,
+) {
+  const { format, codec } = createMediabunnyOutputFormat(outputFormat)
+  const supportedCodec = await getFirstEncodableVideoCodec([codec], {
+    width: screen.width,
+    height: screen.height,
+    bitrate: QUALITY_HIGH,
+  })
+
+  if (!supportedCodec) {
+    throw new Error(`${format.fileExtension.toUpperCase()} with ${codec.toUpperCase()} is not supported by this browser.`)
+  }
+
+  const writable = await outputFile.createWritable({ keepExistingData: false })
+  const output = new Output({
+    format,
+    target: new StreamTarget(writable as unknown as WritableStream<StreamTargetChunk>, { chunked: true }),
+  })
+  const source = new VideoSampleSource({
+    codec: supportedCodec,
+    bitrate: QUALITY_HIGH,
+    keyFrameInterval: 2,
+  })
+  const audioSource = await createAudioSource(outputFormat, audioSamples)
+  const firstTimestamp = screen.frames[0]?.timestamp ?? 0
+  const frameDuration = 1 / screen.frameRate
+
+  output.addVideoTrack(source)
+  if (audioSource) {
+    output.addAudioTrack(audioSource)
+  }
+  await output.start()
+  const audioWrite = audioSource ? addAudioSamples(audioSource, audioSamples) : Promise.resolve()
+
+  for (let index = 0; index < screen.frames.length; index += 1) {
+    const frame = screen.frames[index]
+    const sample = new VideoSample(frame, {
+      timestamp: Math.max(0, (frame.timestamp - firstTimestamp) / 1_000_000),
+      duration: frameDuration,
+    })
+
+    try {
+      await source.add(sample, {
+        keyFrame: index % (screen.frameRate * 2) === 0,
+      })
+    } finally {
+      sample.close()
+    }
+
+    if (index % 10 === 0) {
+      workerSelf.postMessage({ type: 'progress', value: index / screen.frames.length })
+    }
+  }
+
+  await audioWrite
+  source.close()
+  audioSource?.close()
+  await output.finalize()
+  workerSelf.postMessage({ type: 'progress', value: 1 })
+}
+
+async function processIvf(screen: LoadedVideo, outputFile: FileSystemFileHandle) {
   const writer = await createOutputWriter(outputFile, screen.width, screen.height, screen.frameRate)
   let pendingWrite = Promise.resolve()
 
@@ -173,101 +176,22 @@ async function processVideo(
     latencyMode: 'quality',
   })
 
-  for (let index = 0; index < screenFrames.length; index += 1) {
-    const screenFrame = screenFrames[index]
-    const cameraFrame = nearestFrame(cameraFrames, screenFrame.timestamp)
-    drawComposite(context, screen.width, screen.height, screenFrame, cameraFrame, corner)
-    const composed = new VideoFrame(canvas, {
-      timestamp: screenFrame.timestamp,
-      duration: Math.round(1_000_000 / screen.frameRate),
-    })
-    encoder.encode(composed, { keyFrame: index % (screen.frameRate * 2) === 0 })
-    composed.close()
-    screenFrame.close()
+  for (let index = 0; index < screen.frames.length; index += 1) {
+    const frame = screen.frames[index]
+    encoder.encode(frame, { keyFrame: index % (screen.frameRate * 2) === 0 })
+    frame.close()
 
     if (index % 10 === 0) {
-      postRenderUpdate(canvas, index / screenFrames.length)
+      workerSelf.postMessage({ type: 'progress', value: index / screen.frames.length })
       await encoder.flush()
     }
   }
 
-  cameraFrames.forEach((frame) => frame.close())
   await encoder.flush()
   encoder.close()
   await pendingWrite
   await writer.close()
   workerSelf.postMessage({ type: 'progress', value: 1 })
-}
-
-async function processWithMediabunny(
-  screen: LoadedVideo,
-  screenFrames: VideoFrame[],
-  cameraFrames: VideoFrame[],
-  audioSamples: AudioSample[],
-  canvas: OffscreenCanvas,
-  context: OffscreenCanvasRenderingContext2D,
-  outputFile: FileSystemFileHandle,
-  outputFormat: MediabunnyFormat,
-  corner: Corner,
-) {
-  const { format, codec } = createMediabunnyOutputFormat(outputFormat)
-  const supportedCodec = await getFirstEncodableVideoCodec([codec], {
-    width: screen.width,
-    height: screen.height,
-    bitrate: QUALITY_HIGH,
-  })
-
-  if (!supportedCodec) {
-    throw new Error(`${format.fileExtension.toUpperCase()} with ${codec.toUpperCase()} is not supported by this browser.`)
-  }
-
-  const writable = await outputFile.createWritable({ keepExistingData: false })
-  const output = new Output({
-    format,
-    target: new StreamTarget(writable as unknown as WritableStream<StreamTargetChunk>, { chunked: true }),
-  })
-  const source = new CanvasSource(canvas, {
-    codec: supportedCodec,
-    bitrate: QUALITY_HIGH,
-    keyFrameInterval: 2,
-  })
-  const audioSource = await createAudioSource(outputFormat, audioSamples)
-  const firstTimestamp = screenFrames[0]?.timestamp ?? 0
-  const frameDuration = 1 / screen.frameRate
-
-  output.addVideoTrack(source)
-  if (audioSource) {
-    output.addAudioTrack(audioSource)
-  }
-  await output.start()
-  const audioWrite = audioSource ? addAudioSamples(audioSource, audioSamples) : Promise.resolve()
-
-  for (let index = 0; index < screenFrames.length; index += 1) {
-    const screenFrame = screenFrames[index]
-    const cameraFrame = nearestFrame(cameraFrames, screenFrame.timestamp)
-    drawComposite(context, screen.width, screen.height, screenFrame, cameraFrame, corner)
-    await source.add(Math.max(0, (screenFrame.timestamp - firstTimestamp) / 1_000_000), frameDuration, {
-      keyFrame: index % (screen.frameRate * 2) === 0,
-    })
-    screenFrame.close()
-
-    if (index % 10 === 0) {
-      postRenderUpdate(canvas, index / screenFrames.length)
-    }
-  }
-
-  cameraFrames.forEach((frame) => frame.close())
-  await audioWrite
-  source.close()
-  audioSource?.close()
-  await output.finalize()
-  workerSelf.postMessage({ type: 'progress', value: 1 })
-}
-
-function postRenderUpdate(canvas: OffscreenCanvas, value: number) {
-  const bitmap = canvas.transferToImageBitmap()
-  workerSelf.postMessage({ type: 'preview', bitmap }, [bitmap])
-  workerSelf.postMessage({ type: 'progress', value })
 }
 
 async function createAudioSource(outputFormat: MediabunnyFormat, audioSamples: AudioSample[]) {
@@ -510,85 +434,6 @@ async function decodeFrames(video: IvfVideo) {
   return frames
 }
 
-function drawComposite(
-  context: OffscreenCanvasRenderingContext2D,
-  width: number,
-  height: number,
-  screenFrame: VideoFrame,
-  cameraFrame: VideoFrame | undefined,
-  corner: Corner,
-) {
-  context.fillStyle = '#101014'
-  context.fillRect(0, 0, width, height)
-  context.drawImage(screenFrame, 0, 0, width, height)
-
-  if (!cameraFrame) {
-    return
-  }
-
-  const cameraSize = Math.round(width * 0.22)
-  const margin = Math.round(width * 0.025)
-  const border = Math.max(3, Math.round(cameraSize * 0.018))
-  const radius = Math.round(cameraSize * 0.12)
-  const x = corner.endsWith('right') ? width - cameraSize - margin : margin
-  const y = corner.startsWith('bottom') ? height - cameraSize - margin : margin
-  const sourceSize = Math.min(cameraFrame.displayWidth, cameraFrame.displayHeight)
-  const sourceX = Math.round((cameraFrame.displayWidth - sourceSize) / 2)
-  const sourceY = Math.round((cameraFrame.displayHeight - sourceSize) / 2)
-
-  context.fillStyle = '#ffffff'
-  drawRoundedRect(context, x - border, y - border, cameraSize + border * 2, cameraSize + border * 2, radius + border)
-  context.fill()
-
-  context.save()
-  drawRoundedRect(context, x, y, cameraSize, cameraSize, radius)
-  context.clip()
-  context.drawImage(cameraFrame, sourceX, sourceY, sourceSize, sourceSize, x, y, cameraSize, cameraSize)
-  context.restore()
-}
-
-function drawRoundedRect(
-  context: OffscreenCanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-) {
-  const clampedRadius = Math.min(radius, width / 2, height / 2)
-
-  context.beginPath()
-  context.moveTo(x + clampedRadius, y)
-  context.lineTo(x + width - clampedRadius, y)
-  context.quadraticCurveTo(x + width, y, x + width, y + clampedRadius)
-  context.lineTo(x + width, y + height - clampedRadius)
-  context.quadraticCurveTo(x + width, y + height, x + width - clampedRadius, y + height)
-  context.lineTo(x + clampedRadius, y + height)
-  context.quadraticCurveTo(x, y + height, x, y + height - clampedRadius)
-  context.lineTo(x, y + clampedRadius)
-  context.quadraticCurveTo(x, y, x + clampedRadius, y)
-  context.closePath()
-}
-
-function nearestFrame(frames: VideoFrame[], timestamp: number) {
-  if (!frames.length) {
-    return undefined
-  }
-
-  let nearest = frames[0]
-  let distance = Math.abs(nearest.timestamp - timestamp)
-
-  for (const frame of frames) {
-    const nextDistance = Math.abs(frame.timestamp - timestamp)
-    if (nextDistance < distance) {
-      nearest = frame
-      distance = nextDistance
-    }
-  }
-
-  return nearest
-}
-
 async function createOutputWriter(fileHandle: FileSystemFileHandle, width: number, height: number, frameRate: number) {
   const writable = await fileHandle.createWritable({ keepExistingData: false })
   let frameCount = 0
@@ -638,6 +483,16 @@ function isVp8KeyFrame(data: Uint8Array) {
   return data.length > 0 && (data[0] & 1) === 0
 }
 
+function readAscii(view: DataView, offset: number, length: number) {
+  return String.fromCharCode(...new Uint8Array(view.buffer, view.byteOffset + offset, length))
+}
+
+function writeAscii(view: DataView, offset: number, text: string) {
+  for (let i = 0; i < text.length; i += 1) {
+    view.setUint8(offset + i, text.charCodeAt(i))
+  }
+}
+
 function uint32(value: number) {
   const buffer = new ArrayBuffer(4)
   new DataView(buffer).setUint32(0, value, true)
@@ -651,22 +506,7 @@ function getUint64(view: DataView, offset: number) {
 }
 
 function setUint64(view: DataView, offset: number, value: number) {
-  const low = value >>> 0
-  const high = Math.floor(value / 2 ** 32) >>> 0
-  view.setUint32(offset, low, true)
-  view.setUint32(offset + 4, high, true)
-}
-
-function readAscii(view: DataView, offset: number, length: number) {
-  let value = ''
-  for (let index = 0; index < length; index += 1) {
-    value += String.fromCharCode(view.getUint8(offset + index))
-  }
-  return value
-}
-
-function writeAscii(view: DataView, offset: number, value: string) {
-  for (let index = 0; index < value.length; index += 1) {
-    view.setUint8(offset + index, value.charCodeAt(index))
-  }
+  const safeValue = Math.max(0, Math.floor(value))
+  view.setUint32(offset, safeValue >>> 0, true)
+  view.setUint32(offset + 4, Math.floor(safeValue / 2 ** 32), true)
 }

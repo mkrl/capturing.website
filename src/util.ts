@@ -25,7 +25,6 @@ export function getRecordingTotalSize(manifest: RecordingManifest, fileSizes: Ma
   const fileNames = new Set([
     manifestFileName,
     manifest.screenFile,
-    manifest.cameraFile,
     manifest.processedFile,
   ].filter(Boolean) as string[])
 

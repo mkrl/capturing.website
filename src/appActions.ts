@@ -5,7 +5,6 @@ import { processSelectedRecording, requestPreview } from './processing/actions'
 import { deleteRecording, refreshRecordings } from './recordings'
 import {
   pauseRecording,
-  prepareRecording,
   resumeRecording,
   startRecording,
   stopRecording,
@@ -17,7 +16,6 @@ export const appActions: RecordingAppActions = {
   chooseFolder,
   chooseOPFSStorage,
   restoreSavedDirectory,
-  prepareRecording,
   startRecording,
   stopRecording,
   pauseRecording,

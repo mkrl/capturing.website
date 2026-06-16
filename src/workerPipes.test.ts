@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  createMediaRecorderFileWriter,
   getActiveRecordingElapsedTimestamp,
   getActiveRecordingTimestamp,
-  stopMediaRecorderFileWriter,
   waitForRecorder,
   waitForStop,
 } from './workerPipes'
 import { state } from './state'
-import { FakeMediaRecorder, FakeMediaStream, FakeWritableTarget, installFakeMediaRecorder } from './test/workerTestUtils'
+import { FakeMediaStream } from './test/workerTestUtils'
 import type { ActiveRecording } from './types'
 
 class MessageWorker {
@@ -33,19 +31,6 @@ describe('worker pipe lifecycle helpers', () => {
     expect(worker.terminate).toHaveBeenCalledOnce()
   })
 
-  it('flushes MediaRecorder chunks before closing the file writer', async () => {
-    installFakeMediaRecorder()
-    const writable = new FakeWritableTarget()
-    const writer = createMediaRecorderFileWriter(new FakeMediaStream() as unknown as MediaStream, writable)
-
-    writer.recorder.start()
-    await stopMediaRecorderFileWriter(writer)
-
-    expect((writer.recorder as unknown as FakeMediaRecorder).state).toBe('inactive')
-    expect(writable.writes).toHaveLength(1)
-    expect(writable.closed).toBe(true)
-  })
-
   it('subtracts completed and active pauses from recording timestamps', () => {
     state.recording = {
       id: 'recording-pause',
@@ -53,10 +38,11 @@ describe('worker pipe lifecycle helpers', () => {
         id: 'recording-pause',
         createdAt: '2026-06-03T12:00:00.000Z',
         status: 'recording',
+        recordingMode: 'live',
         screenFile: 'screen.webm',
         screen: { width: 1280, height: 720, frameRate: 30 },
       },
-      pipeline: 'webcodecs',
+      worker: {} as Worker,
       screenStream: new FakeMediaStream() as unknown as MediaStream,
       readers: [],
       startedAt: 1000,

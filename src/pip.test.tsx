@@ -5,37 +5,6 @@ import { state } from './state'
 import { FakeMediaStream, createVideoTrack } from './test/testUtils'
 
 describe('picture-in-picture controls', () => {
-  it('opens a floating controls window and wires the record button to recording actions', async () => {
-    const pipDocument = document.implementation.createHTMLDocument('PiP')
-    const startRecording = vi.fn(() => Promise.resolve())
-    const pipWindow = {
-      document: pipDocument,
-      close: vi.fn(),
-      onpagehide: null as (() => void) | null,
-    }
-    Object.defineProperty(window, 'documentPictureInPicture', {
-      configurable: true,
-      value: {
-        requestWindow: vi.fn(() => Promise.resolve(pipWindow)),
-      },
-    })
-
-    initializePipWindow({
-      startRecording,
-      stopRecording: vi.fn(() => Promise.resolve()),
-      pauseRecording: vi.fn(),
-      resumeRecording: vi.fn(),
-    })
-
-    await openPipWindow()
-    pipDocument.querySelector<HTMLButtonElement>('.record-toggle')?.click()
-
-    expect(state.pipWindow).toBe(pipWindow)
-    expect(pipDocument.querySelector('#pip-root')).not.toBeNull()
-    expect(pipDocument.body.style.overflow).toBe('hidden')
-    expect(startRecording).toHaveBeenCalledOnce()
-  })
-
   it('opens live PiP controls and requests the screen from inside that window', async () => {
     state.pipWindow = null
     const pipDocument = document.implementation.createHTMLDocument('PiP')

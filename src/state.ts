@@ -1,4 +1,4 @@
-import type { ActiveRecording, AppMode, Corner, FinalFormat, PreparedCapture, RecordingListItem, StorageKind } from './types'
+import type { ActiveRecording, AppMode, Corner, FinalFormat, RecordingListItem, StorageKind } from './types'
 
 export const state = {
   mode: 'setup' as AppMode,
@@ -8,7 +8,6 @@ export const state = {
   savedDirectory: undefined as FileSystemDirectoryHandle | undefined,
   cameraEnabled: true,
   microphoneEnabled: true,
-  preparedCapture: undefined as PreparedCapture | undefined,
   recording: undefined as ActiveRecording | undefined,
   pipWindow: null as Window | null,
   recordings: [] as RecordingListItem[],
@@ -16,7 +15,6 @@ export const state = {
   selectedCorner: 'bottom-right' as Corner,
   selectedFormat: 'mp4-avc' as FinalFormat,
   supportedFormats: new Set<FinalFormat>(),
-  includeCamera: true,
   status: 'Checking saved folder permission...',
   error: '',
   processingProgress: 0,

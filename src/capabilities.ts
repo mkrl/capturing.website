@@ -2,23 +2,11 @@ import { finalFormats } from './constants'
 import { commit, state } from './state'
 import type { FinalFormat, FormatDef } from './types'
 
-export function getMediaRecorderMimeType() {
-  const candidates = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
-  ]
-
-  return candidates.find((mimeType) => MediaRecorder.isTypeSupported(mimeType)) ?? ''
-}
-
 export function supportsRecordingPipeline() {
   return (
     'mediaDevices' in navigator &&
     'getDisplayMedia' in navigator.mediaDevices &&
-    (supportsWebCodecsPipeline() || supportsMediaRecorderPipeline())
+    supportsWebCodecsPipeline()
   )
 }
 
@@ -32,10 +20,6 @@ export function supportsWebCodecsPipeline() {
     'VideoFrame' in window &&
     'AudioData' in window
   )
-}
-
-export function supportsMediaRecorderPipeline() {
-  return 'MediaRecorder' in window && getMediaRecorderMimeType() !== ''
 }
 
 export function supportsLocalFileSystem() {

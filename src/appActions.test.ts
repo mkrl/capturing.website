@@ -5,7 +5,7 @@ import { registerFileLaunchConsumer, registerServiceWorker } from './browser/int
 import { openPipWindow } from './pip'
 import { processSelectedRecording, requestPreview } from './processing/actions'
 import { deleteRecording, refreshRecordings } from './recordings'
-import { pauseRecording, prepareRecording, resumeRecording, startRecording, stopRecording } from './recording/lifecycle'
+import { pauseRecording, resumeRecording, startRecording, stopRecording } from './recording/lifecycle'
 import { chooseFolder, chooseOPFSStorage, restoreSavedDirectory, restoreSavedDirectoryOnLoad } from './storage/actions'
 
 describe('app action wiring', () => {
@@ -14,7 +14,6 @@ describe('app action wiring', () => {
       chooseFolder,
       chooseOPFSStorage,
       restoreSavedDirectory,
-      prepareRecording,
       startRecording,
       stopRecording,
       pauseRecording,

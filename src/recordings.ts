@@ -7,10 +7,6 @@ export function getSelectedRecording() {
   return state.recordings.find((recording) => recording.id === state.selectedRecordingId)
 }
 
-export function isLiveRecording(recording: RecordingManifest | undefined) {
-  return recording?.recordingMode === 'live'
-}
-
 export function upsertRecordingManifest(manifest: RecordingManifest) {
   const existingIndex = state.recordings.findIndex((recording) => recording.id === manifest.id)
   const item: RecordingListItem = {
@@ -88,7 +84,6 @@ async function deleteRecordingFiles(id: string): Promise<number> {
     getRecordingManifestFileName(id),
     `${id}${LEGACY_RECORDING_MANIFEST_EXTENSION}`,
     recording.screenFile,
-    recording.cameraFile,
     recording.processedFile,
   ].filter(Boolean) as string[]
 

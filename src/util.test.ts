@@ -22,8 +22,8 @@ describe('recording utility functions', () => {
       id: 'recording-1',
       createdAt: '2026-01-01T00:00:00.000Z',
       status: 'finished',
+      recordingMode: 'live',
       screenFile: 'screen.webm',
-      cameraFile: 'camera.webm',
       processedFile: 'screen.webm',
       screen: { width: 1920, height: 1080, frameRate: 30 },
     }
@@ -31,10 +31,9 @@ describe('recording utility functions', () => {
     const sizes = new Map([
       ['recording-1.recordthing', 100],
       ['screen.webm', 2_000],
-      ['camera.webm', 500],
     ])
 
-    expect(getRecordingTotalSize(manifest, sizes, 'recording-1.recordthing')).toBe(2_600)
+    expect(getRecordingTotalSize(manifest, sizes, 'recording-1.recordthing')).toBe(2_100)
   })
 
   it('formats file sizes and normalizes frame rates for display and manifests', () => {
