@@ -4,6 +4,7 @@ import { getLiveScreenStream, setLiveCameraStream, stopLiveCameraStream, subscri
 import { commit, setError, state } from '../state'
 import type { Corner } from '../types'
 import type { PipWindowMode } from '../pip'
+import { useCameraResize } from './useCameraResize'
 
 export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) => Promise<void> }) {
   const previewRef = useRef<HTMLDivElement>(null)
@@ -11,6 +12,7 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   const cameraVideoRef = useRef<HTMLVideoElement>(null)
   const cameraStreamRef = useRef<MediaStream | undefined>(undefined)
   const [screenStream, setScreenStream] = useState(getLiveScreenStream())
+  const cameraResize = useCameraResize()
 
   useEffect(() => {
     let cancelled = false
@@ -106,6 +108,11 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
             autoplay
             muted
             playsInline
+            onPointerMove={cameraResize.onPointerMove}
+            onPointerDown={cameraResize.onPointerDown}
+            onPointerUp={cameraResize.onPointerUp}
+            onPointerCancel={cameraResize.onPointerCancel}
+            onPointerLeave={cameraResize.onPointerLeave}
           />
         </div>
         {!screenStream && <button id="share-live-screen" class="primary live-share-button" type="button" onClick={shareScreen}>Share screen</button>}

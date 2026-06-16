@@ -651,8 +651,35 @@ h2 {
   transition: all 0.3s ease;
 }
 
+@supports (corner-shape: squircle) {
+  #live-camera-video {
+    --live-camera-border-radius: 50%;
+    corner-shape: squircle;
+  }
+}
+
 #live-camera-video.hidden {
   display: none;
+}
+
+#live-camera-video.live-camera-resize-radius-nwse {
+  cursor: nwse-resize;
+}
+
+#live-camera-video.live-camera-resize-radius-nesw {
+  cursor: nesw-resize;
+}
+
+#live-camera-video.live-camera-resize-size-ns {
+  cursor: ns-resize;
+}
+
+#live-camera-video.live-camera-resize-size-ew {
+  cursor: ew-resize;
+}
+
+#live-camera-video.live-camera-is-resizing {
+  transition: none;
 }
 
 .live-camera-top-left {

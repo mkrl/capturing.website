@@ -195,6 +195,51 @@ describe('RecordingApp UI scenarios', () => {
     expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-top-left')).toBe(true)
   })
 
+  it('resizes live camera radius from corners and size from borders', () => {
+    const { root } = renderApp()
+    state.mode = 'live-recording'
+    state.cameraEnabled = true
+    preactRender(<RecordingApp actions={createActions()} />, root)
+
+    const preview = root.querySelector<HTMLDivElement>('#live-recording-preview')
+    const camera = root.querySelector<HTMLVideoElement>('#live-camera-video')
+    if (!preview || !camera) throw new Error('Expected live camera preview.')
+    Object.defineProperty(preview, 'clientWidth', { configurable: true, value: 640 })
+    Object.defineProperty(preview, 'clientHeight', { configurable: true, value: 360 })
+    Object.defineProperty(camera, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 100,
+        top: 50,
+        right: 300,
+        bottom: 250,
+        width: 200,
+        height: 200,
+        x: 100,
+        y: 50,
+        toJSON: () => {},
+      }),
+    })
+    camera.setPointerCapture = vi.fn()
+    camera.releasePointerCapture = vi.fn()
+    camera.hasPointerCapture = vi.fn(() => true)
+
+    camera.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 102, clientY: 52 }))
+    expect(camera.classList.contains('live-camera-resize-radius-nwse')).toBe(true)
+
+    camera.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 102, clientY: 52 }))
+    camera.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 122, clientY: 52 }))
+    expect(camera.style.getPropertyValue('--live-camera-border-radius')).toBe('20px')
+    camera.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: 122, clientY: 52 }))
+
+    camera.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 299, clientY: 150 }))
+    expect(camera.classList.contains('live-camera-resize-size-ew')).toBe(true)
+
+    camera.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 2, clientX: 299, clientY: 150 }))
+    camera.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 329, clientY: 150 }))
+    expect(camera.style.getPropertyValue('--live-camera-size')).toBe('230px')
+  })
+
   it('shows processing without camera positioning controls', () => {
     const { root } = renderApp()
     state.mode = 'processing'
