@@ -138,6 +138,63 @@ describe('RecordingApp UI scenarios', () => {
     expect(video?.srcObject).toBeNull()
   })
 
+  it('shares and reshares the screen from live recording controls', async () => {
+    const firstTrack = createVideoTrack({ width: 1920, height: 1080 })
+    const secondTrack = createVideoTrack({ width: 2560, height: 1440 })
+    const firstStream = new FakeMediaStream([firstTrack]) as unknown as MediaStream
+    const secondStream = new FakeMediaStream([secondTrack]) as unknown as MediaStream
+    const getDisplayMedia = vi.fn()
+      .mockResolvedValueOnce(firstStream)
+      .mockResolvedValueOnce(secondStream)
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getDisplayMedia },
+    })
+    const srcObjects = new WeakMap<HTMLMediaElement, MediaStream | null>()
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+      configurable: true,
+      get() {
+        return srcObjects.get(this) ?? null
+      },
+      set(value: MediaStream | null) {
+        srcObjects.set(this, value)
+      },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const { root } = renderApp()
+    state.mode = 'live-recording'
+    state.cameraEnabled = false
+    preactRender(<RecordingApp actions={createActions()} />, root)
+
+    const canvas = root.querySelector<HTMLCanvasElement>('#live-recording-canvas')
+    const liveScreen = root.querySelector<HTMLElement>('.live-recording-screen')
+    const screenVideo = root.querySelector<HTMLVideoElement>('#live-screen-video')
+    if (!canvas || !liveScreen || !screenVideo) throw new Error('Expected live screen canvas and video.')
+    Object.defineProperty(liveScreen, 'clientWidth', { configurable: true, value: 1280 })
+    Object.defineProperty(liveScreen, 'clientHeight', { configurable: true, value: 720 })
+    root.querySelector<HTMLButtonElement>('#share-live-screen')?.click()
+
+    await vi.waitFor(() => expect(screenVideo?.srcObject).toBe(firstStream))
+    Object.defineProperty(screenVideo, 'videoWidth', { configurable: true, value: 1920 })
+    Object.defineProperty(screenVideo, 'videoHeight', { configurable: true, value: 1080 })
+    screenVideo?.dispatchEvent(new Event('loadedmetadata'))
+    expect(canvas?.width).toBe(1920)
+    expect(canvas?.height).toBe(1080)
+    expect(canvas?.style.width).toBe('1280px')
+    expect(canvas?.style.height).toBe('720px')
+    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false })
+    expect(root.querySelector('#share-live-screen')).toBeNull()
+    const reshareButton = root.querySelector<HTMLButtonElement>('#reshare-live-screen')
+    expect(reshareButton).toBeInstanceOf(HTMLButtonElement)
+
+    reshareButton?.click()
+
+    await vi.waitFor(() => expect(screenVideo?.srcObject).toBe(secondStream))
+    expect(firstTrack.stopped).toBe(true)
+    expect(getDisplayMedia).toHaveBeenCalledTimes(2)
+  })
+
   it('updates live recording camera settings', () => {
     const { root } = renderApp()
     state.mode = 'live-recording'
