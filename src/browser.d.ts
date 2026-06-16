@@ -2,24 +2,6 @@ interface Window {
   showDirectoryPicker(options?: { mode?: 'read' | 'readwrite' }): Promise<FileSystemDirectoryHandle>
 }
 
-declare namespace preact.JSX {
-  interface HTMLAttributes<RefType extends EventTarget = EventTarget> {
-    layoutsubtree?: boolean | string
-  }
-}
-
-interface HTMLCanvasElement {
-  onpaint: ((this: HTMLCanvasElement, event: Event) => unknown) | null
-  requestPaint?(): void
-}
-
-interface CanvasRenderingContext2D {
-  drawElementImage?(element: Element, x: number, y: number): DOMMatrix
-  drawElementImage?(element: Element, x: number, y: number, width: number, height: number): DOMMatrix
-  drawElement?(element: Element, x: number, y: number): DOMMatrix
-  drawElement?(element: Element, x: number, y: number, width: number, height: number): DOMMatrix
-}
-
 interface FileSystemCreateWritableOptions {
   keepExistingData?: boolean
 }

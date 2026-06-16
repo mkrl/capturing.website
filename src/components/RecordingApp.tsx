@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { finalFormats, cornerLabels } from '../constants'
 import {
-  htmlInCanvasSupported,
   supportsDocumentPictureInPicture,
   supportsLocalFileSystem,
   supportsOPFS,
@@ -238,9 +237,7 @@ function ReadyMode(props: { actions: RecordingAppActions }) {
       <section class="panel controls">
         <div class="recording-mode-buttons">
           <button id="start-recording" class="primary recording-mode-button start-recording-button" onClick={() => void props.actions.prepareRecording()}>Start</button>
-          {htmlInCanvasSupported ? (
-            <button id="start-live-recording" class="primary recording-mode-button live-recording-button" onClick={() => setMode('live-recording')}>Live</button>
-          ) : null}
+          <button id="start-live-recording" class="primary recording-mode-button live-recording-button" onClick={() => setMode('live-recording')}>Live</button>
         </div>
         <div class="controls-options">
           <label class="check">

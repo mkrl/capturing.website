@@ -2,11 +2,6 @@ import { finalFormats } from './constants'
 import { commit, state } from './state'
 import type { FinalFormat, FormatDef } from './types'
 
-export const htmlInCanvasSupported =
-  typeof CanvasRenderingContext2D !== 'undefined' &&
-  ('drawElementImage' in CanvasRenderingContext2D.prototype ||
-    'drawElement' in CanvasRenderingContext2D.prototype)
-
 export function getMediaRecorderMimeType() {
   const candidates = [
     'video/webm;codecs=vp9,opus',
