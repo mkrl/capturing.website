@@ -12,6 +12,7 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   const cameraVideoRef = useRef<HTMLVideoElement>(null)
   const cameraStreamRef = useRef<MediaStream | undefined>(undefined)
   const [screenStream, setScreenStream] = useState(getLiveScreenStream())
+  const [cameraStream, setCameraStream] = useState<MediaStream | undefined>(undefined)
   const cameraResize = useCameraResize()
 
   useEffect(() => {
@@ -19,12 +20,14 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
     const video = cameraVideoRef.current
 
     if (!state.cameraEnabled) {
+      setCameraStream(undefined)
       stopLiveStream(video, cameraStreamRef.current)
       cameraStreamRef.current = undefined
       return
     }
 
     if (!('mediaDevices' in navigator) || !('getUserMedia' in navigator.mediaDevices)) {
+      setCameraStream(undefined)
       return
     }
 
@@ -38,14 +41,10 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
       }
 
       cameraStreamRef.current = stream
+      setCameraStream(stream)
       setLiveCameraStream(stream)
-      if (video) {
-        video.srcObject = stream
-        void video.play().catch((error: unknown) => {
-          setError(error instanceof Error ? error.message : 'Unable to play live camera preview.')
-        })
-      }
     }).catch((error: unknown) => {
+      setCameraStream(undefined)
       setError(error instanceof Error ? error.message : 'Unable to start live camera preview.')
     })
 
@@ -55,6 +54,18 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
       cameraStreamRef.current = undefined
     }
   }, [state.cameraEnabled])
+
+  useEffect(() => {
+    const video = cameraVideoRef.current
+    if (!video) return
+
+    video.srcObject = cameraStream ?? null
+    if (cameraStream) {
+      void video.play().catch((error: unknown) => {
+        setError(error instanceof Error ? error.message : 'Unable to play live camera preview.')
+      })
+    }
+  }, [cameraStream])
 
   useEffect(() => {
     const preview = previewRef.current
@@ -101,9 +112,9 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
       <main class="live-recording-screen">
         <div id="live-recording-preview" ref={previewRef}>
           <video id="live-screen-video" ref={screenVideoRef} autoplay muted playsInline />
-          <video
+          {cameraStream && <video
             id="live-camera-video"
-            class={`live-camera-${state.selectedCorner} ${state.cameraEnabled ? '' : 'hidden'}`}
+            class={`live-camera-${state.selectedCorner}`}
             ref={cameraVideoRef}
             autoplay
             muted
@@ -113,9 +124,9 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
             onPointerUp={cameraResize.onPointerUp}
             onPointerCancel={cameraResize.onPointerCancel}
             onPointerLeave={cameraResize.onPointerLeave}
-          />
+          />}
         </div>
-        {!screenStream && <button id="share-live-screen" class="primary live-share-button" type="button" onClick={shareScreen}>Share screen</button>}
+        {!screenStream && <button id="share-live-screen" class="primary live-share-button recording-entry-button" type="button" onClick={shareScreen}>Share screen</button>}
       </main>
       <div class="live-settings">
         <button id="live-settings-button" class="secondary live-settings-button" type="button">Settings</button>

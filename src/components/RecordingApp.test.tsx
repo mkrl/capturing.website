@@ -72,15 +72,62 @@ describe('RecordingApp UI scenarios', () => {
   })
 
   it('uses Start as the live recording entry', () => {
-    const { root } = renderApp()
-    state.mode = 'ready'
-    preactRender(<RecordingApp actions={createActions()} />, root)
+    const originalStartViewTransition = (document as Document & { startViewTransition?: unknown }).startViewTransition
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: undefined,
+    })
 
-    const startButton = root.querySelector<HTMLButtonElement>('#start-recording')
-    expect(startButton).toBeInstanceOf(HTMLButtonElement)
-    expect(root.querySelector('#start-live-recording')).toBeNull()
-    startButton?.click()
-    expect(state.mode).toBe('live-recording')
+    try {
+      const { root } = renderApp()
+      state.mode = 'ready'
+      preactRender(<RecordingApp actions={createActions()} />, root)
+
+      const startButton = root.querySelector<HTMLButtonElement>('#start-recording')
+      expect(startButton).toBeInstanceOf(HTMLButtonElement)
+      expect(root.querySelector('#start-live-recording')).toBeNull()
+      startButton?.click()
+      expect(state.mode).toBe('live-recording')
+    } finally {
+      if (originalStartViewTransition === undefined) {
+        delete (document as Document & { startViewTransition?: unknown }).startViewTransition
+      } else {
+        Object.defineProperty(document, 'startViewTransition', {
+          configurable: true,
+          value: originalStartViewTransition,
+        })
+      }
+    }
+  })
+
+  it('uses the view transition API when available for the live recording entry', () => {
+    const originalStartViewTransition = (document as Document & { startViewTransition?: unknown }).startViewTransition
+    const startViewTransition = vi.fn((update: () => void) => update())
+
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: startViewTransition,
+    })
+
+    try {
+      const { root } = renderApp()
+      state.mode = 'ready'
+      preactRender(<RecordingApp actions={createActions()} />, root)
+
+      root.querySelector<HTMLButtonElement>('#start-recording')?.click()
+
+      expect(startViewTransition).toHaveBeenCalledOnce()
+      expect(state.mode).toBe('live-recording')
+    } finally {
+      if (originalStartViewTransition === undefined) {
+        delete (document as Document & { startViewTransition?: unknown }).startViewTransition
+      } else {
+        Object.defineProperty(document, 'startViewTransition', {
+          configurable: true,
+          value: originalStartViewTransition,
+        })
+      }
+    }
   })
 
   it('renders the live recording screen with preview videos, centered share button, and settings', () => {
@@ -92,7 +139,7 @@ describe('RecordingApp UI scenarios', () => {
     expect(root.querySelector('.live-recording-screen')).toBeInstanceOf(HTMLElement)
     expect(root.querySelector('#live-recording-preview')).toBeInstanceOf(HTMLElement)
     expect(root.querySelector('#live-screen-video')).toBeInstanceOf(HTMLVideoElement)
-    expect(root.querySelector('#live-camera-video')).toBeInstanceOf(HTMLVideoElement)
+    expect(root.querySelector('#live-camera-video')).toBeNull()
     expect(root.querySelector('#share-live-screen')?.textContent).toBe('Share screen')
     expect(root.querySelector('#live-settings-button')?.textContent).toBe('Settings')
     expect(root.querySelector('.live-settings')?.parentElement).toBe(root)
@@ -124,13 +171,14 @@ describe('RecordingApp UI scenarios', () => {
     state.cameraEnabled = true
     preactRender(<RecordingApp actions={createActions()} />, root)
 
+    await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
     const video = root.querySelector<HTMLVideoElement>('#live-camera-video')
-    await vi.waitFor(() => expect(video?.srcObject).toBe(stream))
+    expect(video?.srcObject).toBe(stream)
 
     root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
 
     await vi.waitFor(() => expect(track.stopped).toBe(true))
-    expect(video?.srcObject).toBeNull()
+    expect(root.querySelector('#live-camera-video')).toBeNull()
   })
 
   it('opens PiP for live screen sharing and displays the selected stream', async () => {
@@ -179,28 +227,44 @@ describe('RecordingApp UI scenarios', () => {
     expect(actions.openPipWindow).toHaveBeenLastCalledWith('live-screen-share')
   })
 
-  it('updates live recording camera settings', () => {
+  it('updates live recording camera settings', async () => {
+    const track = createVideoTrack()
+    const stream = new FakeMediaStream([track]) as unknown as MediaStream
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(() => Promise.resolve(stream)) },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     const { root } = renderApp()
     state.mode = 'live-recording'
     state.cameraEnabled = true
     state.selectedCorner = 'bottom-right'
     preactRender(<RecordingApp actions={createActions()} />, root)
 
+    await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
     expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-bottom-right')).toBe(true)
     root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
     root.querySelectorAll<HTMLButtonElement>('.live-corner-grid .corner')[0]?.click()
 
     expect(state.cameraEnabled).toBe(false)
     expect(state.selectedCorner).toBe('top-left')
-    expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-top-left')).toBe(true)
+    await vi.waitFor(() => expect(root.querySelector('#live-camera-video')).toBeNull())
   })
 
-  it('resizes live camera radius from corners and size from borders', () => {
+  it('resizes live camera radius from corners and size from borders', async () => {
+    const track = createVideoTrack()
+    const stream = new FakeMediaStream([track]) as unknown as MediaStream
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(() => Promise.resolve(stream)) },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     const { root } = renderApp()
     state.mode = 'live-recording'
     state.cameraEnabled = true
     preactRender(<RecordingApp actions={createActions()} />, root)
 
+    await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
     const preview = root.querySelector<HTMLDivElement>('#live-recording-preview')
     const camera = root.querySelector<HTMLVideoElement>('#live-camera-video')
     if (!preview || !camera) throw new Error('Expected live camera preview.')

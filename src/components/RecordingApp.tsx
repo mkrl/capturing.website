@@ -164,10 +164,20 @@ function ProcessingMode(props: { actions: RecordingAppActions }) {
 }
 
 function ReadyMode(props: { actions: RecordingAppActions }) {
+  const startLiveRecording = () => {
+    const startViewTransition = (document as Document & { startViewTransition?: unknown }).startViewTransition
+    if (typeof startViewTransition === 'function') {
+      startViewTransition.call(document, () => setMode('live-recording'))
+      return
+    }
+
+    setMode('live-recording')
+  }
+
   return (
     <>
       <section class="panel controls">
-        <button id="start-recording" class="primary recording-mode-button start-recording-button" onClick={() => setMode('live-recording')}>Start</button>
+        <button id="start-recording" class="primary recording-mode-button start-recording-button recording-entry-button" onClick={startLiveRecording}>Start</button>
         <div class="controls-options">
           <label class="check">
             <input type="checkbox" checked={state.cameraEnabled} onChange={(event) => { state.cameraEnabled = event.currentTarget.checked; commit() }} />
