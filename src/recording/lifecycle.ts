@@ -6,12 +6,14 @@ import {
 import { closePipWindow } from '../pip'
 import { requestPreview } from '../processing/actions'
 import { refreshRecordings, writeManifest } from '../recordings'
+import { getLiveCameraStream, getLiveScreenStream, stopLiveCameraStream, stopLiveScreenStream } from '../liveScreenShare'
 import { clearMessages, commit, setError, setMode, setStatus, state } from '../state'
 import { createRecordingId, normalizeFrameRate } from '../util'
 import {
   createMediaRecorderFileWriter,
   pipeAudioContextToWorker,
   pipeAudioTrackToWorker,
+  pipeLivePreviewToWorker,
   pipeTrackToWorker,
   pipeVideoElementToWorker,
   stopMediaRecorderFileWriter,
@@ -115,6 +117,11 @@ export async function startRecording() {
 
   const capture = state.preparedCapture
   if (!capture) {
+    if (state.mode === 'live-recording') {
+      await startLiveRecording()
+      return
+    }
+
     setError('Share your screen before starting the recording.')
     return
   }
@@ -265,7 +272,9 @@ export async function stopRecording() {
     state.recording = undefined
     closePipWindow()
     setMode('processing')
-    setStatus('Recording finalized. Choose the camera placement and render the final composition.')
+    setStatus(recording.manifest.recordingMode === 'live'
+      ? 'Live recording finalized. Render the final video.'
+      : 'Recording finalized. Choose the camera placement and render the final composition.')
     await requestPreview()
   } catch (error) {
     setError(error instanceof Error ? error.message : 'Unable to finalize recording.')
@@ -305,6 +314,122 @@ export function resumeRecording() {
   }
 
   commit()
+}
+
+async function startLiveRecording() {
+  if (!state.directory) {
+    setError('Choose a writable folder before recording.')
+    return
+  }
+
+  if (!supportsWebCodecsPipeline()) {
+    setError('Live recording needs WebCodecs support so the preview can be encoded in a worker.')
+    return
+  }
+
+  const preview = document.querySelector<HTMLElement>('#live-recording-preview')
+  const screenVideo = document.querySelector<HTMLVideoElement>('#live-screen-video')
+  const cameraVideo = document.querySelector<HTMLVideoElement>('#live-camera-video')
+  const screenStream = getLiveScreenStream()
+  const screenTrack = screenStream?.getVideoTracks()[0]
+  if (!preview || !screenVideo || !screenStream || !screenTrack) {
+    setError('Share your screen before starting the recording.')
+    return
+  }
+
+  let microphoneStream: MediaStream | undefined
+  let microphoneTrack: MediaStreamTrack | undefined
+  let worker: Worker | undefined
+
+  try {
+    if (state.microphoneEnabled) {
+      microphoneStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      })
+      microphoneTrack = microphoneStream.getAudioTracks()[0]
+    }
+
+    const screenSettings = screenTrack.getSettings()
+    const width = screenVideo.videoWidth || screenSettings.width || preview.clientWidth || 1920
+    const height = screenVideo.videoHeight || screenSettings.height || preview.clientHeight || 1080
+    const frameRate = normalizeFrameRate(screenSettings.frameRate)
+    const id = createRecordingId()
+    const manifest: RecordingManifest = {
+      id,
+      createdAt: new Date().toISOString(),
+      status: 'recording',
+      recordingMode: 'live',
+      screenFile: `${id}.screen.webm`,
+      microphone: Boolean(microphoneTrack),
+      screen: {
+        width,
+        height,
+        frameRate,
+      },
+    }
+
+    await writeManifest(manifest)
+
+    worker = new Worker(new URL('../recordingWorker.ts', import.meta.url), { type: 'module' })
+    const screenFile = await state.directory.getFileHandle(manifest.screenFile, { create: true })
+    const ready = waitForRecorder(worker)
+    worker.postMessage({
+      type: 'start',
+      streams: [
+        {
+          id: 'screen',
+          fileHandle: screenFile,
+          width: manifest.screen.width,
+          height: manifest.screen.height,
+          frameRate: manifest.screen.frameRate,
+          audio: microphoneTrack
+            ? {
+                sampleRate: microphoneTrack.getSettings().sampleRate || 48000,
+                numberOfChannels: microphoneTrack.getSettings().channelCount || 1,
+              }
+            : undefined,
+        },
+      ],
+    })
+
+    await ready
+
+    const readers = microphoneTrack && supportsTrackProcessorPipeline()
+      ? [pipeAudioTrackToWorker(microphoneTrack, worker, 'screen')]
+      : []
+    const fallbackPumps = [
+      pipeLivePreviewToWorker(preview, screenVideo, cameraVideo ?? undefined, worker, 'screen', width, height, frameRate),
+      ...(microphoneTrack && !supportsTrackProcessorPipeline()
+        ? [pipeAudioContextToWorker(microphoneTrack, worker, 'screen')]
+        : []),
+    ]
+
+    state.recording = {
+      id,
+      manifest,
+      pipeline: 'webcodecs',
+      worker,
+      screenStream,
+      cameraStream: getLiveCameraStream(),
+      microphoneStream,
+      readers,
+      fallbackPumps,
+      startedAt: performance.now(),
+      isPaused: false,
+      pausedDuration: 0,
+    }
+    screenTrack.addEventListener('ended', () => void stopRecording(), { once: true })
+    setStatus(`Recording live preview ${id}.`)
+  } catch (error) {
+    microphoneStream?.getTracks().forEach((track) => track.stop())
+    worker?.terminate()
+    setError(error instanceof Error ? error.message : 'Unable to start live recording.')
+  }
 }
 
 async function startElementWebCodecsRecording(manifest: RecordingManifest, capture: PreparedCapture) {
@@ -451,9 +576,14 @@ async function stopMediaRecorderRecording(recording: ActiveRecording) {
 }
 
 function stopTracks() {
-  state.recording?.screenStream.getTracks().forEach((track) => track.stop())
-  state.recording?.cameraStream?.getTracks().forEach((track) => track.stop())
-  state.recording?.microphoneStream?.getTracks().forEach((track) => track.stop())
+  const recording = state.recording
+  if (!recording) return
+
+  stopLiveScreenStream(recording.screenStream)
+  stopLiveCameraStream(recording.cameraStream)
+  recording.screenStream.getTracks().forEach((track) => track.stop())
+  recording.cameraStream?.getTracks().forEach((track) => track.stop())
+  recording.microphoneStream?.getTracks().forEach((track) => track.stop())
 }
 
 function cleanupPreparedCapture() {

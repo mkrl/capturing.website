@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import { stopLiveStreams } from '../liveScreenShare'
 import { setCommitSideEffect, setNotifyUi, state } from '../state'
 import type { ActiveRecording, FinalFormat, RecordingListItem, StorageKind } from '../types'
 
@@ -175,6 +176,7 @@ export function createAudioTrack(settings: MediaTrackSettings = {}) {
 }
 
 export function resetAppState() {
+  stopLiveStreams()
   state.mode = 'setup'
   state.directory = undefined
   state.directoryName = ''

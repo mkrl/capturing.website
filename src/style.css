@@ -759,6 +759,26 @@ h2 {
   transform: translate(-50%, -50%);
 }
 
+.pip-live-share {
+  display: grid;
+  width: 100vw;
+  height: 100vh;
+  padding: 0;
+  place-items: center;
+  background: var(--panel);
+}
+
+.pip-live-recorder {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.pip-camera-recorder {
+  width: 100vw;
+  height: 100vh;
+  aspect-ratio: auto;
+  border: 0;
+}
+
 @media (max-width: 900px) {
   body {
     overflow: auto;

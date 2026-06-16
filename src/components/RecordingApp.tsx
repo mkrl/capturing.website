@@ -11,6 +11,7 @@ import { commit, setMode, setNotifyUi, state } from '../state'
 import type { Corner, FinalFormat, FormatDef } from '../types'
 import { LiveRecordingMode } from './LiveRecording'
 import { RecorderPreview } from './RecorderPreview'
+import type { PipWindowMode } from '../pip'
 
 export type RecordingAppActions = {
   chooseFolder: () => Promise<void>
@@ -21,7 +22,7 @@ export type RecordingAppActions = {
   stopRecording: () => Promise<void>
   pauseRecording: () => void
   resumeRecording: () => void
-  openPipWindow: () => Promise<void>
+  openPipWindow: (mode?: PipWindowMode) => Promise<void>
   refreshRecordings: () => Promise<void>
   deleteRecording: (id: string) => Promise<void>
   requestPreview: () => Promise<void>
@@ -52,7 +53,7 @@ export function RecordingApp(props: { actions: RecordingAppActions }) {
   const statusKind = state.error ? 'status-kind error' : 'status-kind'
 
   if (state.mode === 'live-recording') {
-    return <LiveRecordingMode />
+    return <LiveRecordingMode openPipWindow={props.actions.openPipWindow} />
   }
 
   return (

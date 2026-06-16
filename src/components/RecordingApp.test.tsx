@@ -1,6 +1,7 @@
 import { render as preactRender } from 'preact'
 import { describe, expect, it, vi } from 'vitest'
 import { RecordingApp, type RecordingAppActions } from './RecordingApp'
+import { setLiveScreenStream } from '../liveScreenShare'
 import { state } from '../state'
 import { FakeDirectoryHandle, FakeMediaStream, createVideoTrack } from '../test/testUtils'
 
@@ -133,18 +134,9 @@ describe('RecordingApp UI scenarios', () => {
     expect(video?.srcObject).toBeNull()
   })
 
-  it('shares and reshares the screen from live recording controls', async () => {
+  it('opens PiP for live screen sharing and displays the selected stream', async () => {
     const firstTrack = createVideoTrack({ width: 1920, height: 1080 })
-    const secondTrack = createVideoTrack({ width: 2560, height: 1440 })
     const firstStream = new FakeMediaStream([firstTrack]) as unknown as MediaStream
-    const secondStream = new FakeMediaStream([secondTrack]) as unknown as MediaStream
-    const getDisplayMedia = vi.fn()
-      .mockResolvedValueOnce(firstStream)
-      .mockResolvedValueOnce(secondStream)
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: { getDisplayMedia },
-    })
     const srcObjects = new WeakMap<HTMLMediaElement, MediaStream | null>()
     Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
       configurable: true,
@@ -156,11 +148,11 @@ describe('RecordingApp UI scenarios', () => {
       },
     })
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
-    const { root } = renderApp()
+    const actions = createActions()
+    const { root } = renderApp(actions)
     state.mode = 'live-recording'
     state.cameraEnabled = false
-    preactRender(<RecordingApp actions={createActions()} />, root)
+    preactRender(<RecordingApp actions={actions} />, root)
 
     const preview = root.querySelector<HTMLDivElement>('#live-recording-preview')
     const liveScreen = root.querySelector<HTMLElement>('.live-recording-screen')
@@ -170,22 +162,22 @@ describe('RecordingApp UI scenarios', () => {
     Object.defineProperty(liveScreen, 'clientHeight', { configurable: true, value: 720 })
     root.querySelector<HTMLButtonElement>('#share-live-screen')?.click()
 
+    expect(actions.openPipWindow).toHaveBeenCalledWith('live-screen-share')
+    setLiveScreenStream(firstStream)
     await vi.waitFor(() => expect(screenVideo?.srcObject).toBe(firstStream))
     Object.defineProperty(screenVideo, 'videoWidth', { configurable: true, value: 1920 })
     Object.defineProperty(screenVideo, 'videoHeight', { configurable: true, value: 1080 })
     screenVideo?.dispatchEvent(new Event('loadedmetadata'))
     expect(preview?.style.width).toBe('1280px')
     expect(preview?.style.height).toBe('720px')
-    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false })
     expect(root.querySelector('#share-live-screen')).toBeNull()
     const reshareButton = root.querySelector<HTMLButtonElement>('#reshare-live-screen')
     expect(reshareButton).toBeInstanceOf(HTMLButtonElement)
 
     reshareButton?.click()
 
-    await vi.waitFor(() => expect(screenVideo?.srcObject).toBe(secondStream))
-    expect(firstTrack.stopped).toBe(true)
-    expect(getDisplayMedia).toHaveBeenCalledTimes(2)
+    expect(actions.openPipWindow).toHaveBeenCalledTimes(2)
+    expect(actions.openPipWindow).toHaveBeenLastCalledWith('live-screen-share')
   })
 
   it('updates live recording camera settings', () => {

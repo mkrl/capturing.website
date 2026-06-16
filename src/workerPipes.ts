@@ -99,6 +99,172 @@ export async function pipeVideoElementToWorker(
   }
 }
 
+export function pipeLivePreviewToWorker(
+  preview: HTMLElement,
+  screenVideo: HTMLVideoElement,
+  cameraVideo: HTMLVideoElement | undefined,
+  worker: Worker,
+  streamId: string,
+  width: number,
+  height: number,
+  frameRate: number,
+): RecordingPump {
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width))
+  canvas.height = Math.max(1, Math.round(height))
+  const context = canvas.getContext('2d', { alpha: false })
+  if (!context) {
+    throw new Error('Unable to create a live recording capture surface.')
+  }
+
+  const startedAt = performance.now()
+  const interval = window.setInterval(() => {
+    if (state.recording?.isPaused) return
+
+    try {
+      drawLivePreviewFrame(context, preview, screenVideo, cameraVideo, canvas.width, canvas.height)
+      const timestamp = getActiveRecordingElapsedTimestamp(startedAt)
+      const frame = new VideoFrame(canvas, { timestamp })
+      worker.postMessage({ type: 'frame', streamId, frame, timestamp }, [frame])
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not capture the live preview.')
+    }
+  }, 1000 / frameRate)
+
+  return {
+    stop() {
+      window.clearInterval(interval)
+    },
+  }
+}
+
+function drawLivePreviewFrame(
+  context: CanvasRenderingContext2D,
+  preview: HTMLElement,
+  screenVideo: HTMLVideoElement,
+  cameraVideo: HTMLVideoElement | undefined,
+  width: number,
+  height: number,
+) {
+  context.save()
+  context.fillStyle = '#111111'
+  context.fillRect(0, 0, width, height)
+
+  if (screenVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    context.drawImage(screenVideo, 0, 0, width, height)
+  }
+
+  drawCameraOverlay(context, preview, cameraVideo, width, height)
+  context.restore()
+}
+
+function drawCameraOverlay(
+  context: CanvasRenderingContext2D,
+  preview: HTMLElement,
+  cameraVideo: HTMLVideoElement | undefined,
+  width: number,
+  height: number,
+) {
+  if (!cameraVideo || cameraVideo.classList.contains('hidden')) return
+  if (!cameraVideo.srcObject || cameraVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return
+
+  const previewRect = preview.getBoundingClientRect()
+  const cameraRect = cameraVideo.getBoundingClientRect()
+  if (!previewRect.width || !previewRect.height || !cameraRect.width || !cameraRect.height) return
+
+  const scaleX = width / previewRect.width
+  const scaleY = height / previewRect.height
+  const x = (cameraRect.left - previewRect.left) * scaleX
+  const y = (cameraRect.top - previewRect.top) * scaleY
+  const drawWidth = cameraRect.width * scaleX
+  const drawHeight = cameraRect.height * scaleY
+  const style = getComputedStyle(cameraVideo)
+  const radius = parseCssLength(style.getPropertyValue('--live-camera-border-radius') || style.borderTopLeftRadius) * Math.min(scaleX, scaleY)
+  const borderWidth = parseCssLength(style.getPropertyValue('--live-camera-border-width') || style.borderTopWidth) * Math.min(scaleX, scaleY)
+
+  context.save()
+  context.shadowColor = style.getPropertyValue('--live-camera-shadow-color').trim() || 'rgba(0, 0, 0, 0.42)'
+  context.shadowBlur = parseCssLength(style.getPropertyValue('--live-camera-shadow-blur')) * Math.min(scaleX, scaleY)
+  context.shadowOffsetX = parseCssLength(style.getPropertyValue('--live-camera-shadow-offset-x')) * scaleX
+  context.shadowOffsetY = parseCssLength(style.getPropertyValue('--live-camera-shadow-offset-y')) * scaleY
+  context.fillStyle = 'rgba(0, 0, 0, 0.01)'
+  traceRoundedRect(context, x, y, drawWidth, drawHeight, radius)
+  context.fill()
+  context.restore()
+
+  context.save()
+  traceRoundedRect(context, x, y, drawWidth, drawHeight, radius)
+  context.clip()
+  drawObjectFitCoverVideo(context, cameraVideo, x, y, drawWidth, drawHeight)
+  context.restore()
+
+  if (borderWidth > 0) {
+    context.save()
+    context.lineWidth = borderWidth
+    context.strokeStyle = style.getPropertyValue('--live-camera-border-color').trim() || style.borderTopColor
+    traceRoundedRect(
+      context,
+      x + borderWidth / 2,
+      y + borderWidth / 2,
+      drawWidth - borderWidth,
+      drawHeight - borderWidth,
+      Math.max(0, radius - borderWidth / 2),
+    )
+    context.stroke()
+    context.restore()
+  }
+}
+
+function drawObjectFitCoverVideo(
+  context: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  const sourceWidth = video.videoWidth
+  const sourceHeight = video.videoHeight
+  if (!sourceWidth || !sourceHeight) return
+
+  const sourceAspect = sourceWidth / sourceHeight
+  const targetAspect = width / height
+  let sx = 0
+  let sy = 0
+  let sw = sourceWidth
+  let sh = sourceHeight
+
+  if (sourceAspect > targetAspect) {
+    sw = sourceHeight * targetAspect
+    sx = (sourceWidth - sw) / 2
+  } else {
+    sh = sourceWidth / targetAspect
+    sy = (sourceHeight - sh) / 2
+  }
+
+  context.drawImage(video, sx, sy, sw, sh, x, y, width, height)
+}
+
+function traceRoundedRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
+  const safeRadius = Math.max(0, Math.min(radius, width / 2, height / 2))
+  context.beginPath()
+  context.moveTo(x + safeRadius, y)
+  context.lineTo(x + width - safeRadius, y)
+  context.quadraticCurveTo(x + width, y, x + width, y + safeRadius)
+  context.lineTo(x + width, y + height - safeRadius)
+  context.quadraticCurveTo(x + width, y + height, x + width - safeRadius, y + height)
+  context.lineTo(x + safeRadius, y + height)
+  context.quadraticCurveTo(x, y + height, x, y + height - safeRadius)
+  context.lineTo(x, y + safeRadius)
+  context.quadraticCurveTo(x, y, x + safeRadius, y)
+  context.closePath()
+}
+
+function parseCssLength(value: string) {
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 export function pipeAudioContextToWorker(track: MediaStreamTrack, worker: Worker, streamId: string): RecordingPump {
   const settings = track.getSettings()
   const audioContext = new AudioContext({ sampleRate: settings.sampleRate || 48000 })

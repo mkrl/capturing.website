@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { cornerLabels } from '../constants'
+import { getLiveScreenStream, setLiveCameraStream, stopLiveCameraStream, subscribeLiveScreenStream } from '../liveScreenShare'
 import { commit, setError, state } from '../state'
 import type { Corner } from '../types'
+import type { PipWindowMode } from '../pip'
 
-export function LiveRecordingMode() {
+export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) => Promise<void> }) {
   const previewRef = useRef<HTMLDivElement>(null)
   const screenVideoRef = useRef<HTMLVideoElement>(null)
   const cameraVideoRef = useRef<HTMLVideoElement>(null)
-  const screenStreamRef = useRef<MediaStream | undefined>(undefined)
   const cameraStreamRef = useRef<MediaStream | undefined>(undefined)
-  const [screenShared, setScreenShared] = useState(false)
+  const [screenStream, setScreenStream] = useState(getLiveScreenStream())
 
   useEffect(() => {
     let cancelled = false
@@ -35,6 +36,7 @@ export function LiveRecordingMode() {
       }
 
       cameraStreamRef.current = stream
+      setLiveCameraStream(stream)
       if (video) {
         video.srcObject = stream
         void video.play().catch((error: unknown) => {
@@ -72,32 +74,24 @@ export function LiveRecordingMode() {
       screenVideo.removeEventListener('playing', syncPreviewSize)
       resizeObserver.disconnect()
     }
-  }, [screenShared])
+  }, [screenStream])
+
+  useEffect(() => subscribeLiveScreenStream(setScreenStream), [])
 
   useEffect(() => {
-    return () => {
-      stopLiveStream(screenVideoRef.current, screenStreamRef.current)
-      screenStreamRef.current = undefined
+    const video = screenVideoRef.current
+    if (!video) return
+
+    video.srcObject = screenStream ?? null
+    if (screenStream) {
+      void video.play().catch((error: unknown) => {
+        setError(error instanceof Error ? error.message : 'Unable to play shared screen preview.')
+      })
     }
-  }, [])
+  }, [screenStream])
 
   const shareScreen = () => {
-    void startLiveScreenShare(screenVideoRef.current, screenStreamRef.current).then((stream) => {
-      screenStreamRef.current = stream
-      setScreenShared(true)
-
-      for (const track of stream.getVideoTracks()) {
-        track.addEventListener('ended', () => {
-          if (screenStreamRef.current === stream) {
-            stopLiveStream(screenVideoRef.current, stream)
-            screenStreamRef.current = undefined
-            setScreenShared(false)
-          }
-        }, { once: true })
-      }
-    }).catch((error: unknown) => {
-      setError(error instanceof Error ? error.message : 'Unable to share screen.')
-    })
+    void props.openPipWindow('live-screen-share')
   }
 
   return (
@@ -114,12 +108,12 @@ export function LiveRecordingMode() {
             playsInline
           />
         </div>
-        {!screenShared && <button id="share-live-screen" class="primary live-share-button" type="button" onClick={shareScreen}>Share screen</button>}
+        {!screenStream && <button id="share-live-screen" class="primary live-share-button" type="button" onClick={shareScreen}>Share screen</button>}
       </main>
       <div class="live-settings">
         <button id="live-settings-button" class="secondary live-settings-button" type="button">Settings</button>
         <div class="live-settings-dropdown">
-          {screenShared && <button id="reshare-live-screen" class="secondary live-reshare-button" type="button" onClick={shareScreen}>Reshare screen</button>}
+          {screenStream && <button id="reshare-live-screen" class="secondary live-reshare-button" type="button" disabled={Boolean(state.recording)} onClick={shareScreen}>Reshare screen</button>}
           <label class="check">
             <input type="checkbox" checked={state.cameraEnabled} onChange={(event) => { state.cameraEnabled = event.currentTarget.checked; commit() }} />
             Show camera
@@ -138,23 +132,8 @@ export function LiveRecordingMode() {
   )
 }
 
-async function startLiveScreenShare(screenVideo: HTMLVideoElement | null, previousStream: MediaStream | undefined) {
-  if (!screenVideo || !('mediaDevices' in navigator) || !('getDisplayMedia' in navigator.mediaDevices)) {
-    throw new Error('Screen sharing is not supported in this browser.')
-  }
-
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-  stopLiveStream(screenVideo, previousStream)
-  screenVideo.srcObject = stream
-  void screenVideo.play().catch((error: unknown) => {
-    setError(error instanceof Error ? error.message : 'Unable to play shared screen preview.')
-  })
-
-  return stream
-}
-
 function stopLiveStream(video: HTMLVideoElement | null, stream: MediaStream | undefined) {
-  stream?.getTracks().forEach((track) => track.stop())
+  stopLiveCameraStream(stream)
   if (video) {
     video.pause()
     video.srcObject = null
