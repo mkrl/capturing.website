@@ -139,12 +139,58 @@ describe('RecordingApp UI scenarios', () => {
     expect(root.querySelector('.live-recording-screen')).toBeInstanceOf(HTMLElement)
     expect(root.querySelector('#live-recording-preview')).toBeInstanceOf(HTMLElement)
     expect(root.querySelector('#live-screen-video')).toBeInstanceOf(HTMLVideoElement)
+    expect(root.querySelector('#live-preview-mode-camera-and-screen')).toBeInstanceOf(HTMLButtonElement)
+    expect(root.querySelector('#live-preview-mode-screen-only')).toBeInstanceOf(HTMLButtonElement)
+    expect(root.querySelector('#live-preview-mode-camera-only')).toBeInstanceOf(HTMLButtonElement)
     expect(root.querySelector('#live-camera-video')).toBeNull()
     expect(root.querySelector('#share-live-screen')?.textContent).toBe('Share screen')
     expect(root.querySelector('#live-settings-button')?.textContent).toBe('Settings')
     expect(root.querySelector('.live-settings')?.parentElement).toBe(root)
     expect(root.textContent).toContain('Show camera')
     expect(root.textContent).toContain('Camera position')
+  })
+
+  it('switches live preview modes between camera and screen layouts', async () => {
+    const track = createVideoTrack()
+    const stream = new FakeMediaStream([track]) as unknown as MediaStream
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(() => Promise.resolve(stream)) },
+    })
+    const srcObjects = new WeakMap<HTMLMediaElement, MediaStream | null>()
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+      configurable: true,
+      get() {
+        return srcObjects.get(this) ?? null
+      },
+      set(value: MediaStream | null) {
+        srcObjects.set(this, value)
+      },
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    const { root } = renderApp()
+    state.mode = 'live-recording'
+    state.cameraEnabled = true
+    state.selectedCorner = 'bottom-right'
+    preactRender(<RecordingApp actions={createActions()} />, root)
+
+    await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
+    expect(root.querySelector('#live-screen-video')?.classList.contains('invisible')).toBe(false)
+    expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-bottom-right')).toBe(true)
+
+    root.querySelector<HTMLButtonElement>('#live-preview-mode-screen-only')?.click()
+    await vi.waitFor(() => expect(root.querySelector('#live-camera-video')).toBeNull())
+    expect(root.querySelector('#live-screen-video')?.classList.contains('invisible')).toBe(false)
+
+    root.querySelector<HTMLButtonElement>('#live-preview-mode-camera-only')?.click()
+    await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
+    expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-fullscreen')).toBe(true)
+    expect(root.querySelector('#live-screen-video')?.classList.contains('invisible')).toBe(true)
+
+    root.querySelector<HTMLButtonElement>('#live-preview-mode-camera-and-screen')?.click()
+    await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
+    expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-bottom-right')).toBe(true)
+    expect(root.querySelector('#live-screen-video')?.classList.contains('invisible')).toBe(false)
   })
 
   it('starts and stops the live camera preview from the camera toggle', async () => {
@@ -173,7 +219,7 @@ describe('RecordingApp UI scenarios', () => {
 
     await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
     const video = root.querySelector<HTMLVideoElement>('#live-camera-video')
-    expect(video?.srcObject).toBe(stream)
+    await vi.waitFor(() => expect(video?.srcObject).toBe(stream))
 
     root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
 

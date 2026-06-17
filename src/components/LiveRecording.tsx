@@ -6,6 +6,8 @@ import type { Corner } from '../types'
 import type { PipWindowMode } from '../pip'
 import { useCameraResize } from './useCameraResize'
 
+type LivePreviewMode = 'camera-and-screen' | 'screen-only' | 'camera-only'
+
 export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) => Promise<void> }) {
   const previewRef = useRef<HTMLDivElement>(null)
   const screenVideoRef = useRef<HTMLVideoElement>(null)
@@ -13,7 +15,11 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   const cameraStreamRef = useRef<MediaStream | undefined>(undefined)
   const [screenStream, setScreenStream] = useState(getLiveScreenStream())
   const [cameraStream, setCameraStream] = useState<MediaStream | undefined>(undefined)
+  const [previewMode, setPreviewMode] = useState<LivePreviewMode>('camera-and-screen')
   const cameraResize = useCameraResize()
+  const screenHidden = previewMode === 'camera-only'
+  const showCameraPreview = Boolean(cameraStream) && previewMode !== 'screen-only'
+  const cameraFullscreen = previewMode === 'camera-only'
 
   useEffect(() => {
     let cancelled = false
@@ -110,21 +116,53 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   return (
     <>
       <main class="live-recording-screen">
+        <div class="live-preview-modes" role="group" aria-label="Live preview mode">
+          <button
+            id="live-preview-mode-screen-only"
+            class={`secondary ${previewMode === 'screen-only' ? 'selected' : ''}`}
+            type="button"
+            onClick={() => setPreviewMode('screen-only')}
+          >
+            Screen only
+          </button>
+          <button
+            id="live-preview-mode-camera-and-screen"
+            class={`secondary ${previewMode === 'camera-and-screen' ? 'selected' : ''}`}
+            type="button"
+            onClick={() => setPreviewMode('camera-and-screen')}
+          >
+            Camera + screen
+          </button>
+          <button
+            id="live-preview-mode-camera-only"
+            class={`secondary ${previewMode === 'camera-only' ? 'selected' : ''}`}
+            type="button"
+            onClick={() => setPreviewMode('camera-only')}
+          >
+            Camera only
+          </button>
+        </div>
         <div id="live-recording-preview" ref={previewRef}>
-          <video id="live-screen-video" ref={screenVideoRef} autoplay muted playsInline />
-          {cameraStream && <video
+          <video id="live-screen-video" class={screenHidden ? 'invisible' : ''} ref={screenVideoRef} autoplay muted playsInline />
+          <video
             id="live-camera-video"
-            class={`live-camera-${state.selectedCorner}`}
+            class={
+              `live-camera-${state.selectedCorner} ${
+                showCameraPreview ? '' : 'invisible'
+              } ${
+              cameraFullscreen ? 'live-camera-fullscreen' : ''
+              }`
+            }
             ref={cameraVideoRef}
             autoplay
             muted
             playsInline
-            onPointerMove={cameraResize.onPointerMove}
-            onPointerDown={cameraResize.onPointerDown}
-            onPointerUp={cameraResize.onPointerUp}
-            onPointerCancel={cameraResize.onPointerCancel}
-            onPointerLeave={cameraResize.onPointerLeave}
-          />}
+            onPointerMove={cameraFullscreen ? undefined : cameraResize.onPointerMove}
+            onPointerDown={cameraFullscreen ? undefined : cameraResize.onPointerDown}
+            onPointerUp={cameraFullscreen ? undefined : cameraResize.onPointerUp}
+            onPointerCancel={cameraFullscreen ? undefined : cameraResize.onPointerCancel}
+            onPointerLeave={cameraFullscreen ? undefined : cameraResize.onPointerLeave}
+          />
         </div>
         {!screenStream && <button id="share-live-screen" class="primary live-share-button recording-entry-button" type="button" onClick={shareScreen}>Share screen</button>}
       </main>
