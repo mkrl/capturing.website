@@ -75,3 +75,5 @@ export type ActiveRecording = {
   pausedAt?: number
   pausedDuration: number
 }
+
+export type LivePreviewMode = 'camera-and-screen' | 'screen-only' | 'camera-only'

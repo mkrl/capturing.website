@@ -6,8 +6,6 @@ import type { Corner } from '../types'
 import type { PipWindowMode } from '../pip'
 import { useCameraResize } from './useCameraResize'
 
-type LivePreviewMode = 'camera-and-screen' | 'screen-only' | 'camera-only'
-
 export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) => Promise<void> }) {
   const previewRef = useRef<HTMLDivElement>(null)
   const screenVideoRef = useRef<HTMLVideoElement>(null)
@@ -15,8 +13,8 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   const cameraStreamRef = useRef<MediaStream | undefined>(undefined)
   const [screenStream, setScreenStream] = useState(getLiveScreenStream())
   const [cameraStream, setCameraStream] = useState<MediaStream | undefined>(undefined)
-  const [previewMode, setPreviewMode] = useState<LivePreviewMode>('camera-and-screen')
   const cameraResize = useCameraResize()
+  const previewMode = state.previewMode
   const screenHidden = previewMode === 'camera-only'
   const showCameraPreview = Boolean(cameraStream) && previewMode !== 'screen-only'
   const cameraFullscreen = previewMode === 'camera-only'
@@ -121,7 +119,7 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
             id="live-preview-mode-screen-only"
             class={`secondary ${previewMode === 'screen-only' ? 'selected' : ''}`}
             type="button"
-            onClick={() => setPreviewMode('screen-only')}
+            onClick={() => { state.previewMode = 'screen-only'; commit() }}
           >
             Screen only
           </button>
@@ -129,7 +127,7 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
             id="live-preview-mode-camera-and-screen"
             class={`secondary ${previewMode === 'camera-and-screen' ? 'selected' : ''}`}
             type="button"
-            onClick={() => setPreviewMode('camera-and-screen')}
+            onClick={() => { state.previewMode = 'camera-and-screen'; commit() }}
           >
             Camera + screen
           </button>
@@ -137,7 +135,7 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
             id="live-preview-mode-camera-only"
             class={`secondary ${previewMode === 'camera-only' ? 'selected' : ''}`}
             type="button"
-            onClick={() => setPreviewMode('camera-only')}
+            onClick={() => { state.previewMode = 'camera-only'; commit() }}
           >
             Camera only
           </button>

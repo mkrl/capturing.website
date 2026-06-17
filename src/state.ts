@@ -1,4 +1,4 @@
-import type { ActiveRecording, AppMode, Corner, FinalFormat, RecordingListItem, StorageKind } from './types'
+import type { ActiveRecording, AppMode, Corner, FinalFormat, LivePreviewMode, RecordingListItem, StorageKind } from './types'
 
 export const state = {
   mode: 'setup' as AppMode,
@@ -14,6 +14,7 @@ export const state = {
   selectedRecordingId: '',
   selectedCorner: 'bottom-right' as Corner,
   selectedFormat: 'mp4-avc' as FinalFormat,
+  previewMode: 'camera-and-screen' as LivePreviewMode,
   supportedFormats: new Set<FinalFormat>(),
   status: 'Checking saved folder permission...',
   error: '',

@@ -1,6 +1,7 @@
 import { render as preactRender } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { supportsDocumentPictureInPicture } from './capabilities'
+import { cornerLabels } from './constants'
 import { RecorderPreview } from './components/RecorderPreview'
 import {
   getLiveCameraStream,
@@ -9,6 +10,7 @@ import {
   subscribeLiveCameraStream,
 } from './liveScreenShare'
 import { commit, setCommitSideEffect, setError, state } from './state'
+import type { Corner } from './types'
 
 type PipWindowActions = {
   startRecording: () => Promise<void>
@@ -101,6 +103,68 @@ function renderPipWindowContent() {
   preactRender(<LivePipRecorder />, container)
 }
 
+const cornerOrder: Corner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+
+function PipControls() {
+  const activeCorner = state.selectedCorner
+  const previewMode = state.previewMode
+
+  return (
+    <div class="pip-controls">
+      <div class="pip-corner-grid" role="group" aria-label="Camera position">
+        {cornerOrder.map((c) => (
+          <button
+            key={c}
+            class={`pip-corner-btn${activeCorner === c ? ' is-active' : ''}`}
+            type="button"
+            aria-label={cornerLabels[c]}
+            aria-pressed={activeCorner === c}
+            onClick={() => { state.selectedCorner = c; commit() }}
+          />
+        ))}
+      </div>
+      <div class="pip-mode-btns" role="group" aria-label="Preview mode">
+        <button
+          class={`pip-mode-btn${previewMode === 'screen-only' ? ' is-active' : ''}`}
+          type="button"
+          aria-label="Screen only"
+          aria-pressed={previewMode === 'screen-only'}
+          onClick={() => { state.previewMode = 'screen-only'; commit() }}
+        >
+          <svg viewBox="0 0 16 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="1" y="1" width="14" height="9" rx="1" />
+            <path d="M5.5 10v1.5M10.5 10v1.5M4 11.5h8" />
+          </svg>
+        </button>
+        <button
+          class={`pip-mode-btn${previewMode === 'camera-and-screen' ? ' is-active' : ''}`}
+          type="button"
+          aria-label="Camera and screen"
+          aria-pressed={previewMode === 'camera-and-screen'}
+          onClick={() => { state.previewMode = 'camera-and-screen'; commit() }}
+        >
+          <svg viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="1" y="1" width="9" height="7" rx="1" />
+            <circle cx="12.5" cy="10.5" r="2.5" />
+          </svg>
+        </button>
+        <button
+          class={`pip-mode-btn${previewMode === 'camera-only' ? ' is-active' : ''}`}
+          type="button"
+          aria-label="Camera only"
+          aria-pressed={previewMode === 'camera-only'}
+          onClick={() => { state.previewMode = 'camera-only'; commit() }}
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="8" cy="8" r="6" />
+            <circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function LivePipRecorder() {
   const [cameraStream, setCameraStream] = useState(getLiveCameraStream())
   const isRecording = Boolean(state.recording)
@@ -126,6 +190,7 @@ function LivePipRecorder() {
           else actions?.pauseRecording()
         }}
       />
+      <PipControls />
     </main>
   )
 }
