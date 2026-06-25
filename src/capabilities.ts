@@ -116,3 +116,5 @@ export async function detectSupportedFormats() {
 
   commit()
 }
+
+export const isBrowser = typeof window !== 'undefined'

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { finalFormats } from '../constants'
 import {
+  isBrowser,
   supportsLocalFileSystem,
   supportsOPFS,
 } from '../capabilities'
@@ -69,11 +70,11 @@ export function RecordingApp(props: { actions: RecordingAppActions }) {
           <div>
             <span class="label">Storage</span>
             <strong>{state.directoryName || 'Not selected'}</strong>
-            <StorageSwitchActions actions={props.actions} />
+            {isBrowser && <StorageSwitchActions actions={props.actions} />}
           </div>
           <div>
             <span class="label">Status</span>
-            <p>{state.error || state.status}</p>
+            {isBrowser && <p>{state.error || state.status}</p>}
           </div>
           <div class={`meter ${state.processingProgress ? 'is-active' : ''}`} aria-label="Processing progress">
             <span style={{ width: `${Math.round(state.processingProgress * 100)}%` }} />
@@ -82,7 +83,7 @@ export function RecordingApp(props: { actions: RecordingAppActions }) {
         </section>
       </aside>
       <section class="workspace">
-        <CurrentMode actions={props.actions} />
+        {isBrowser && <CurrentMode actions={props.actions} />}
       </section>
     </main>
   )

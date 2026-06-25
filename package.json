@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "mediabunny": "^1.45.4",
-    "preact": "^10.26.9"
+    "preact": "^10.26.9",
+    "preact-iso": "^2.12.0"
   }
 }
