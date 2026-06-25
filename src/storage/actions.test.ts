@@ -51,7 +51,7 @@ describe.sequential('storage actions', () => {
   it('restores OPFS storage on load when that was the last selected storage kind', async () => {
     const directory = new FakeDirectoryHandle('opfs-root')
     persistStorageKind('opfs')
-    Reflect.deleteProperty(window, 'showDirectoryPicker')
+    vi.stubGlobal('showDirectoryPicker', vi.fn())
     Object.defineProperty(navigator, 'storage', {
       configurable: true,
       value: { getDirectory: vi.fn(() => Promise.resolve(directory)) },

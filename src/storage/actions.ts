@@ -43,13 +43,13 @@ export async function chooseOPFSStorage() {
 export async function restoreSavedDirectoryOnLoad() {
   try {
     const lastStorageKind = loadPersistedStorageKind()
-    const handle = supportsLocalFileSystem() ? await loadPersistedDirectoryHandle() : undefined
-    state.savedDirectory = handle
-
-    if (!supportsLocalFileSystem() && lastStorageKind === 'opfs') {
+    if (lastStorageKind === 'opfs' && supportsOPFS()) {
       await applyOPFSStorage('Restored browser private storage. Ready to record or process existing captures.')
       return
     }
+
+    const handle = supportsLocalFileSystem() ? await loadPersistedDirectoryHandle() : undefined
+    state.savedDirectory = handle
 
     if (!handle) {
       setStatus('Choose local folder access or browser private storage to begin.')
