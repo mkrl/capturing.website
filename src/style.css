@@ -561,6 +561,7 @@ h2 {
   background: var(--text);
   pointer-events: none;
   z-index: 3;
+  transition: left 0.1s linear;
 }
 
 .trim-timeline-controls {
