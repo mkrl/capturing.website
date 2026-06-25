@@ -1,7 +1,7 @@
 {
-  "name": "Recorder",
-  "short_name": "Recorder",
-  "description": "A local-first screen recorder for recoverable, file-system-backed captures.",
+  "name": "Capturing Website",
+  "short_name": "Capturing Website",
+  "description": "Record camera and screen directly in your browser. Privacy-first, local capture with no cloud upload required.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
