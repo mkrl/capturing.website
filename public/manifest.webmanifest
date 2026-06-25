@@ -19,8 +19,8 @@
     {
       "action": "/",
       "accept": {
-        "application/json": [".recordthing"],
-        "application/octet-stream": [".recordthing"]
+        "application/json": [".capws"],
+        "application/octet-stream": [".capws"]
       }
     }
   ],

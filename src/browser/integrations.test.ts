@@ -21,7 +21,7 @@ describe('browser integrations', () => {
     })
 
     registerFileLaunchConsumer()
-    consumer?.({ files: [new FakeFileHandle('recording-launch.recordthing', JSON.stringify(manifest))] })
+    consumer?.({ files: [new FakeFileHandle('recording-launch.capws', JSON.stringify(manifest))] })
 
     await vi.waitFor(() => expect(state.selectedRecordingId).toBe('recording-launch'))
     expect(state.mode).toBe('setup')

@@ -59,7 +59,7 @@ describe('recording lifecycle', () => {
     expect(state.recording?.manifest.screen).toEqual({ width: 1920, height: 1080, frameRate: 30 })
     expect(state.recording?.fallbackPumps).toHaveLength(1)
     expect(workers[0].messages[0]).toMatchObject({ type: 'start' })
-    expect(await (await directory.getFileHandle(`${state.recording?.id}.recordthing`)).text()).toContain('"recordingMode": "live"')
+    expect(await (await directory.getFileHandle(`${state.recording?.id}.capws`)).text()).toContain('"recordingMode": "live"')
 
     setIntervalSpy.mockRestore()
     clearIntervalSpy.mockRestore()

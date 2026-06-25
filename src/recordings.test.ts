@@ -16,7 +16,7 @@ const manifest: RecordingManifest = {
 describe('recording manifest and folder actions', () => {
   it('refreshes recordings from manifests and selects the newest recording', async () => {
     const directory = new FakeDirectoryHandle()
-    directory.addJson('recording-20260603T120000Z.recordthing', manifest)
+    directory.addJson('recording-20260603T120000Z.capws', manifest)
     directory.addFile('screen.webm', 'screen-data')
     state.directory = directory
 
@@ -35,7 +35,7 @@ describe('recording manifest and folder actions', () => {
     state.selectedRecordingId = manifest.id
 
     await writeManifest(manifest)
-    expect(await (await directory.getFileHandle('recording-20260603T120000Z.recordthing')).getFile()).toBeInstanceOf(File)
+    expect(await (await directory.getFileHandle('recording-20260603T120000Z.capws')).getFile()).toBeInstanceOf(File)
 
     directory.addFile('screen.webm', 'screen-data')
     directory.addFile('final.mp4', 'final-data')

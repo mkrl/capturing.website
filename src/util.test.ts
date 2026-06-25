@@ -11,8 +11,8 @@ import type { RecordingManifest } from './types'
 
 describe('recording utility functions', () => {
   it('creates stable manifest names and recognizes current and legacy manifests', () => {
-    expect(getRecordingManifestFileName('recording-1')).toBe('recording-1.recordthing')
-    expect(isRecordingManifestFileName('recording-1.recordthing')).toBe(true)
+    expect(getRecordingManifestFileName('recording-1')).toBe('recording-1.capws')
+    expect(isRecordingManifestFileName('recording-1.capws')).toBe(true)
     expect(isRecordingManifestFileName('recording-1.manifest.json')).toBe(true)
     expect(isRecordingManifestFileName('recording-1.screen.webm')).toBe(false)
   })
@@ -29,11 +29,11 @@ describe('recording utility functions', () => {
     }
 
     const sizes = new Map([
-      ['recording-1.recordthing', 100],
+      ['recording-1.capws', 100],
       ['screen.webm', 2_000],
     ])
 
-    expect(getRecordingTotalSize(manifest, sizes, 'recording-1.recordthing')).toBe(2_100)
+    expect(getRecordingTotalSize(manifest, sizes, 'recording-1.capws')).toBe(2_100)
   })
 
   it('formats file sizes and normalizes frame rates for display and manifests', () => {

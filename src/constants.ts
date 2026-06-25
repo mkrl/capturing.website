@@ -1,6 +1,6 @@
 import type { Corner, FinalFormat, FormatDef } from './types'
 
-export const RECORDING_MANIFEST_EXTENSION = '.recordthing'
+export const RECORDING_MANIFEST_EXTENSION = '.capws'
 export const LEGACY_RECORDING_MANIFEST_EXTENSION = '.manifest.json'
 
 export const finalFormats: Record<FinalFormat, FormatDef> = {

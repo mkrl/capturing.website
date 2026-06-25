@@ -59,7 +59,7 @@ describe('processing actions', () => {
 
     expect(recording.status).toBe('processed')
     expect(recording.processedFile).toBe('recording-live.live.mp4')
-    expect(await (await directory.getFileHandle('recording-live.recordthing')).text()).toContain('"status": "processed"')
+    expect(await (await directory.getFileHandle('recording-live.capws')).text()).toContain('"status": "processed"')
     expect(state.status).toBe('Saved recording-live.live.mp4.')
     expect(state.processingProgress).toBe(0)
   })
