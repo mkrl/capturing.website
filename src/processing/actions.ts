@@ -59,6 +59,8 @@ export async function processSelectedRecording() {
         screenFile: screenHandle,
         outputFile: outputHandle,
         outputFormat: state.selectedFormat,
+        trimStart: state.trimStart,
+        trimEnd: state.trimEnd,
       })
     })
 

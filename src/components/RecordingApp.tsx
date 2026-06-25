@@ -9,6 +9,7 @@ import { formatFileSize } from '../util'
 import { commit, setMode, setNotifyUi, state } from '../state'
 import type { FinalFormat, FormatDef } from '../types'
 import { LiveRecordingMode } from './LiveRecording'
+import { TrimTimeline } from './TrimTimeline'
 import type { PipWindowMode } from '../pip'
 
 export type RecordingAppActions = {
@@ -152,7 +153,7 @@ function ProcessingMode(props: { actions: RecordingAppActions }) {
     <section class="panel processing-grid">
       <div>
         <h2>Processing</h2>
-        <p>Choose the final output format and render the live recording.</p>
+        <p>Choose the output format, trim and render.</p>
         <label class="field">
           <span>Final format</span>
           <select value={state.selectedFormat} onChange={(event) => { state.selectedFormat = event.currentTarget.value as FinalFormat; commit() }}>
@@ -164,7 +165,10 @@ function ProcessingMode(props: { actions: RecordingAppActions }) {
         <button id="process-video" class="primary" onClick={() => void props.actions.processSelectedRecording()}>Render final video</button>
         <button id="back-to-ready" class="secondary" onClick={() => setMode('ready')}>Back</button>
       </div>
-      <video id="preview-video" controls playsInline />
+      <div class="preview-container">
+        <video id="preview-video" playsInline />
+        <TrimTimeline />
+      </div>
     </section>
   )
 }

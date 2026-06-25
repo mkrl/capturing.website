@@ -37,7 +37,7 @@ export async function chooseFolder() {
 
 export async function chooseOPFSStorage() {
   clearMessages()
-  await applyOPFSStorage('Using browser private storage. Recordings are stored privately for this site.')
+  await applyOPFSStorage('Using browser private storage.')
 }
 
 export async function restoreSavedDirectoryOnLoad() {

@@ -30,6 +30,8 @@ type ProcessMessage = {
   screenFile: FileSystemFileHandle
   outputFile: FileSystemFileHandle
   outputFormat: FinalFormat
+  trimStart?: number
+  trimEnd?: number
 }
 
 type IvfFrame = {
@@ -66,7 +68,7 @@ workerSelf.onmessage = (event: MessageEvent<ProcessMessage>) => {
 async function handleMessage(message: ProcessMessage) {
   try {
     const screenFile = await message.screenFile.getFile()
-    await processVideo(screenFile, message.outputFile, message.outputFormat)
+    await processVideo(screenFile, message.outputFile, message.outputFormat, message.trimStart, message.trimEnd)
     workerSelf.postMessage({ type: 'processed', fileName: message.outputFile.name })
   } catch (error) {
     workerSelf.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'Processing failed.' })
@@ -77,16 +79,59 @@ async function processVideo(
   screenFile: File,
   outputFile: FileSystemFileHandle,
   outputFormat: FinalFormat,
+  trimStart = 0,
+  trimEnd = Number.POSITIVE_INFINITY,
 ) {
   const screen = await loadVideo(screenFile)
   const audioSamples = outputFormat !== 'ivf-vp8' ? await loadAudio(screenFile) : []
 
+  // Filter and shift video frames
+  const firstVideoTimestamp = screen.frames[0]?.timestamp ?? 0
+  const filteredFrames = screen.frames.filter((frame) => {
+    const frameTime = (frame.timestamp - firstVideoTimestamp) / 1_000_000
+    const keep = frameTime >= trimStart && frameTime <= trimEnd
+    if (!keep) {
+      frame.close()
+    }
+    return keep
+  })
+
+  if (filteredFrames.length === 0) {
+    throw new Error('No frames found in the selected trim range.')
+  }
+
+  const newFirstTimestamp = filteredFrames[0].timestamp
+  const shiftedFrames = filteredFrames.map((frame) => {
+    const newTimestamp = frame.timestamp - newFirstTimestamp
+    const newFrame = new VideoFrame(frame, { timestamp: newTimestamp })
+    frame.close()
+    return newFrame
+  })
+
+  // Filter and shift audio samples
+  const filteredAudio = audioSamples.filter((sample) => {
+    const keep = sample.timestamp >= trimStart && sample.timestamp <= trimEnd
+    if (!keep) {
+      sample.close()
+    }
+    return keep
+  })
+
+  for (const sample of filteredAudio) {
+    sample.setTimestamp(Math.max(0, sample.timestamp - trimStart))
+  }
+
+  const trimmedScreen = {
+    ...screen,
+    frames: shiftedFrames,
+  }
+
   if (outputFormat === 'ivf-vp8') {
-    await processIvf(screen, outputFile)
+    await processIvf(trimmedScreen, outputFile)
     return
   }
 
-  await processWithMediabunny(screen, audioSamples, outputFile, outputFormat)
+  await processWithMediabunny(trimmedScreen, filteredAudio, outputFile, outputFormat)
 }
 
 async function processWithMediabunny(

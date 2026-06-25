@@ -19,6 +19,8 @@ export const state = {
   status: 'Checking saved folder permission...',
   error: '',
   processingProgress: 0,
+  trimStart: 0,
+  trimEnd: 0,
 }
 
 let notifyUi = () => {}
@@ -53,5 +55,9 @@ export function setStatus(message: string) {
 
 export function setMode(mode: AppMode) {
   state.mode = mode
+  if (mode === 'processing') {
+    state.trimStart = 0
+    state.trimEnd = 0
+  }
   commit()
 }
