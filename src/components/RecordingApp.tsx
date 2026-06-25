@@ -175,6 +175,10 @@ function ProcessingMode(props: { actions: RecordingAppActions }) {
 
 function ReadyMode(props: { actions: RecordingAppActions }) {
   const startLiveRecording = () => {
+    if (!state.cameraEnabled) {
+      state.previewMode = 'screen-only'
+    }
+
     const startViewTransition = (document as Document & { startViewTransition?: unknown }).startViewTransition
     if (typeof startViewTransition === 'function') {
       startViewTransition.call(document, () => setMode('live-recording'))
@@ -190,12 +194,20 @@ function ReadyMode(props: { actions: RecordingAppActions }) {
         <button id="start-recording" class="primary recording-mode-button start-recording-button recording-entry-button" onClick={startLiveRecording}>Start</button>
         <div class="controls-options">
           <label class="check">
-            <input type="checkbox" checked={state.cameraEnabled} onChange={(event) => { state.cameraEnabled = event.currentTarget.checked; commit() }} />
+            <input
+              type="checkbox"
+              checked={state.cameraEnabled}
+              onChange={(event) => {
+                state.cameraEnabled = event.currentTarget.checked
+                state.previewMode = state.cameraEnabled ? 'camera-and-screen' : 'screen-only'
+                commit()
+              }}
+            />
             Show camera
           </label>
           <label class="check">
             <input type="checkbox" checked={state.microphoneEnabled} onChange={(event) => { state.microphoneEnabled = event.currentTarget.checked; commit() }} />
-            Record microphone voiceover
+            Record microphone
           </label>
         </div>
       </section>

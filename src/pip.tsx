@@ -171,6 +171,13 @@ function LivePipRecorder() {
 
   useEffect(() => subscribeLiveCameraStream(setCameraStream), [])
 
+  useEffect(() => {
+    if (!state.cameraEnabled && state.previewMode !== 'screen-only') {
+      state.previewMode = 'screen-only'
+      commit()
+    }
+  }, [state.cameraEnabled, state.previewMode])
+
   return (
     <main class="pip-live-share pip-live-recorder">
       <RecorderPreview
@@ -190,7 +197,7 @@ function LivePipRecorder() {
           else actions?.pauseRecording()
         }}
       />
-      <PipControls />
+      {state.cameraEnabled && <PipControls />}
     </main>
   )
 }

@@ -20,6 +20,13 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   const cameraFullscreen = previewMode === 'camera-only'
 
   useEffect(() => {
+    if (!state.cameraEnabled && state.previewMode !== 'screen-only') {
+      state.previewMode = 'screen-only'
+      commit()
+    }
+  }, [state.cameraEnabled, state.previewMode])
+
+  useEffect(() => {
     let cancelled = false
     const video = cameraVideoRef.current
 
@@ -114,32 +121,34 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   return (
     <>
       <main class="live-recording-screen">
-        <div class="live-preview-modes" role="group" aria-label="Live preview mode">
-          <button
-            id="live-preview-mode-screen-only"
-            class={`secondary ${previewMode === 'screen-only' ? 'selected' : ''}`}
-            type="button"
-            onClick={() => { state.previewMode = 'screen-only'; commit() }}
-          >
-            Screen only
-          </button>
-          <button
-            id="live-preview-mode-camera-and-screen"
-            class={`secondary ${previewMode === 'camera-and-screen' ? 'selected' : ''}`}
-            type="button"
-            onClick={() => { state.previewMode = 'camera-and-screen'; commit() }}
-          >
-            Camera + screen
-          </button>
-          <button
-            id="live-preview-mode-camera-only"
-            class={`secondary ${previewMode === 'camera-only' ? 'selected' : ''}`}
-            type="button"
-            onClick={() => { state.previewMode = 'camera-only'; commit() }}
-          >
-            Camera only
-          </button>
-        </div>
+        {state.cameraEnabled && (
+          <div class="live-preview-modes" role="group" aria-label="Live preview mode">
+            <button
+              id="live-preview-mode-screen-only"
+              class={`secondary ${previewMode === 'screen-only' ? 'selected' : ''}`}
+              type="button"
+              onClick={() => { state.previewMode = 'screen-only'; commit() }}
+            >
+              Screen only
+            </button>
+            <button
+              id="live-preview-mode-camera-and-screen"
+              class={`secondary ${previewMode === 'camera-and-screen' ? 'selected' : ''}`}
+              type="button"
+              onClick={() => { state.previewMode = 'camera-and-screen'; commit() }}
+            >
+              Camera + screen
+            </button>
+            <button
+              id="live-preview-mode-camera-only"
+              class={`secondary ${previewMode === 'camera-only' ? 'selected' : ''}`}
+              type="button"
+              onClick={() => { state.previewMode = 'camera-only'; commit() }}
+            >
+              Camera only
+            </button>
+          </div>
+        )}
         <div id="live-recording-preview" ref={previewRef}>
           <video id="live-screen-video" class={screenHidden ? 'invisible' : ''} ref={screenVideoRef} autoplay muted playsInline />
           <video
@@ -169,17 +178,33 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
         <div class="live-settings-dropdown">
           {screenStream && <button id="reshare-live-screen" class="secondary live-reshare-button" type="button" disabled={Boolean(state.recording)} onClick={shareScreen}>Reshare screen</button>}
           <label class="check">
-            <input type="checkbox" checked={state.cameraEnabled} onChange={(event) => { state.cameraEnabled = event.currentTarget.checked; commit() }} />
+            <input
+              type="checkbox"
+              checked={state.cameraEnabled}
+              onChange={(event) => {
+                state.cameraEnabled = event.currentTarget.checked
+                state.previewMode = state.cameraEnabled ? 'camera-and-screen' : 'screen-only'
+                commit()
+              }}
+            />
             Show camera
           </label>
-          <span class="label">Camera position</span>
-          <div class="corner-grid live-corner-grid">
-            {Object.entries(cornerLabels).map(([value, label]) => (
-              <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { setLiveCameraCorner(value as Corner, cameraVideoRef.current) }}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <label class="check">
+            <input type="checkbox" checked={state.microphoneEnabled} onChange={(event) => { state.microphoneEnabled = event.currentTarget.checked; commit() }} />
+            Record microphone
+          </label>
+          {state.cameraEnabled && (
+            <>
+              <span class="label">Camera position</span>
+              <div class="corner-grid live-corner-grid">
+                {Object.entries(cornerLabels).map(([value, label]) => (
+                  <button class={`corner ${state.selectedCorner === value ? 'selected' : ''}`} type="button" onClick={() => { setLiveCameraCorner(value as Corner, cameraVideoRef.current) }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </>

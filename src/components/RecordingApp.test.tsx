@@ -142,12 +142,28 @@ describe('RecordingApp UI scenarios', () => {
     expect(root.querySelector('#live-preview-mode-camera-and-screen')).toBeInstanceOf(HTMLButtonElement)
     expect(root.querySelector('#live-preview-mode-screen-only')).toBeInstanceOf(HTMLButtonElement)
     expect(root.querySelector('#live-preview-mode-camera-only')).toBeInstanceOf(HTMLButtonElement)
-    expect(root.querySelector('#live-camera-video')).toBeNull()
+    expect(root.querySelector('#live-camera-video')?.classList.contains('invisible')).toBe(true)
     expect(root.querySelector('#share-live-screen')?.textContent).toBe('Share screen')
     expect(root.querySelector('#live-settings-button')?.textContent).toBe('Settings')
     expect(root.querySelector('.live-settings')?.parentElement).toBe(root)
     expect(root.textContent).toContain('Show camera')
+    expect(root.textContent).toContain('Record microphone')
     expect(root.textContent).toContain('Camera position')
+  })
+
+  it('hides camera mode and position controls when camera is disabled in live mode', () => {
+    const { root } = renderApp()
+    state.mode = 'live-recording'
+    state.cameraEnabled = false
+    state.previewMode = 'camera-and-screen'
+    preactRender(<RecordingApp actions={createActions()} />, root)
+
+    expect(state.previewMode).toBe('screen-only')
+    expect(root.querySelector('#live-preview-mode-camera-and-screen')).toBeNull()
+    expect(root.querySelector('#live-preview-mode-camera-only')).toBeNull()
+    expect(root.querySelector('#live-preview-mode-screen-only')).toBeNull()
+    expect(root.querySelector('.live-corner-grid')).toBeNull()
+    expect(root.textContent).not.toContain('Camera position')
   })
 
   it('switches live preview modes between camera and screen layouts', async () => {
@@ -179,7 +195,7 @@ describe('RecordingApp UI scenarios', () => {
     expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-bottom-right')).toBe(true)
 
     root.querySelector<HTMLButtonElement>('#live-preview-mode-screen-only')?.click()
-    await vi.waitFor(() => expect(root.querySelector('#live-camera-video')).toBeNull())
+    await vi.waitFor(() => expect(root.querySelector('#live-camera-video')?.classList.contains('invisible')).toBe(true))
     expect(root.querySelector('#live-screen-video')?.classList.contains('invisible')).toBe(false)
 
     root.querySelector<HTMLButtonElement>('#live-preview-mode-camera-only')?.click()
@@ -224,7 +240,7 @@ describe('RecordingApp UI scenarios', () => {
     root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
 
     await vi.waitFor(() => expect(track.stopped).toBe(true))
-    expect(root.querySelector('#live-camera-video')).toBeNull()
+    expect(root.querySelector('#live-camera-video')?.classList.contains('invisible')).toBe(true)
   })
 
   it('opens PiP for live screen sharing and displays the selected stream', async () => {
@@ -285,16 +301,39 @@ describe('RecordingApp UI scenarios', () => {
     state.mode = 'live-recording'
     state.cameraEnabled = true
     state.selectedCorner = 'bottom-right'
+    state.previewMode = 'camera-and-screen'
     preactRender(<RecordingApp actions={createActions()} />, root)
 
     await vi.waitFor(() => expect(root.querySelector<HTMLVideoElement>('#live-camera-video')).toBeInstanceOf(HTMLVideoElement))
     expect(root.querySelector('#live-camera-video')?.classList.contains('live-camera-bottom-right')).toBe(true)
-    root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
     root.querySelectorAll<HTMLButtonElement>('.live-corner-grid .corner')[0]?.click()
+    root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
 
     expect(state.cameraEnabled).toBe(false)
     expect(state.selectedCorner).toBe('top-left')
-    await vi.waitFor(() => expect(root.querySelector('#live-camera-video')).toBeNull())
+    expect(state.previewMode).toBe('screen-only')
+    await vi.waitFor(() => expect(root.querySelector('#live-preview-mode-camera-and-screen')).toBeNull())
+    await vi.waitFor(() => expect(root.querySelector('.live-corner-grid')).toBeNull())
+    await vi.waitFor(() => expect(root.querySelector('#live-camera-video')?.classList.contains('invisible')).toBe(true))
+
+    root.querySelector<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')?.click()
+
+    expect(state.cameraEnabled).toBe(true)
+    expect(state.previewMode).toBe('camera-and-screen')
+    await vi.waitFor(() => expect(root.querySelector('#live-preview-mode-camera-and-screen')).toBeInstanceOf(HTMLButtonElement))
+  })
+
+  it('updates microphone capture from live recording settings', () => {
+    const { root } = renderApp()
+    state.mode = 'live-recording'
+    state.cameraEnabled = true
+    state.microphoneEnabled = true
+    preactRender(<RecordingApp actions={createActions()} />, root)
+
+    const checkboxes = root.querySelectorAll<HTMLInputElement>('.live-settings-dropdown input[type="checkbox"]')
+    checkboxes[1]?.click()
+
+    expect(state.microphoneEnabled).toBe(false)
   })
 
   it('resizes live camera radius from corners and size from borders', async () => {
