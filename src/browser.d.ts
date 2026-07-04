@@ -64,3 +64,19 @@ declare const MediaStreamTrackProcessor: {
     readonly readable: ReadableStream<VideoFrame>
   }
 }
+
+interface CanvasRenderingContext2D {
+  drawElementImage(element: Element, dx: number, dy: number): DOMMatrixReadOnly
+  reset(): void
+}
+
+interface HTMLCanvasElement {
+  onpaint: (() => void) | null
+  requestPaint(): void
+}
+
+declare namespace preact.JSX {
+  interface HTMLAttributes<Target extends EventTarget = EventTarget> {
+    layoutsubtree?: boolean
+  }
+}

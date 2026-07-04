@@ -7,7 +7,10 @@ import type { PipWindowMode } from '../pip'
 import { useCameraResize } from './useCameraResize'
 
 export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) => Promise<void> }) {
-  const previewRef = useRef<HTMLDivElement>(null)
+  const useHtmlInCanvasPreview = true
+  const previewRef = useRef<HTMLElement>(null)
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null)
+  const canvasContentRef = useRef<HTMLDivElement>(null)
   const screenVideoRef = useRef<HTMLVideoElement>(null)
   const cameraVideoRef = useRef<HTMLVideoElement>(null)
   const cameraStreamRef = useRef<MediaStream | undefined>(undefined)
@@ -103,6 +106,83 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   useEffect(() => subscribeLiveScreenStream(setScreenStream), [])
 
   useEffect(() => {
+    if (!useHtmlInCanvasPreview) return
+
+    const canvas = previewCanvasRef.current
+    const drawElement = canvasContentRef.current
+    if (!canvas || !drawElement) return
+
+    const context = canvas.getContext('2d')
+    if (!context) return
+    if (typeof context.drawElementImage !== 'function' || typeof canvas.requestPaint !== 'function') {
+      return
+    }
+
+    const resizeCanvas = () => {
+      const entry = (resizeObserverEntries[0] ?? null) as ResizeObserverEntry | null
+      const size = (entry as ResizeObserverEntry & {
+        devicePixelContentBoxSize?: Array<{ inlineSize: number; blockSize: number }>
+      } | null)?.devicePixelContentBoxSize
+
+      if (size?.[0]) {
+        canvas.width = size[0].inlineSize
+        canvas.height = size[0].blockSize
+        return
+      }
+
+      const rect = canvas.getBoundingClientRect()
+      canvas.width = Math.max(1, Math.round(rect.width * window.devicePixelRatio))
+      canvas.height = Math.max(1, Math.round(rect.height * window.devicePixelRatio))
+    }
+
+    let resizeObserverEntries: ResizeObserverEntry[] = []
+    const resizeObserver = new ResizeObserver((entries) => {
+      resizeObserverEntries = entries
+      resizeCanvas()
+    })
+
+    resizeObserver.observe(canvas, { box: 'device-pixel-content-box' })
+    resizeCanvas()
+
+    let rafId = 0
+    const paintFrame = () => {
+      if (!isVideoPlaying(screenVideoRef.current) && !isVideoPlaying(cameraVideoRef.current)) {
+        return
+      }
+
+      canvas.requestPaint()
+    }
+
+    const tick = () => {
+      paintFrame()
+      rafId = requestAnimationFrame(tick)
+    }
+
+    const onVideoPlay = () => {
+      paintFrame()
+    }
+
+    screenVideoRef.current?.addEventListener('play', onVideoPlay)
+    cameraVideoRef.current?.addEventListener('play', onVideoPlay)
+
+    canvas.onpaint = () => {
+      context.reset?.()
+      const transform = context.drawElementImage(drawElement, 0, 0)
+      drawElement.style.transform = transform.toString()
+    }
+
+    rafId = requestAnimationFrame(tick)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      screenVideoRef.current?.removeEventListener('play', onVideoPlay)
+      cameraVideoRef.current?.removeEventListener('play', onVideoPlay)
+      canvas.onpaint = null
+      resizeObserver.disconnect()
+    }
+  }, [useHtmlInCanvasPreview, screenStream, cameraStream, previewMode])
+
+  useEffect(() => {
     const video = screenVideoRef.current
     if (!video) return
 
@@ -117,6 +197,42 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
   const shareScreen = () => {
     void props.openPipWindow('live-screen-share')
   }
+
+  const setPreviewElement = (element: HTMLElement | null) => {
+    previewRef.current = element
+    previewCanvasRef.current = element instanceof HTMLCanvasElement ? element : null
+  }
+
+  const cameraPointerHandlers = !cameraFullscreen
+    ? {
+      onPointerMove: cameraResize.onPointerMove,
+      onPointerDown: cameraResize.onPointerDown,
+      onPointerUp: cameraResize.onPointerUp,
+      onPointerCancel: cameraResize.onPointerCancel,
+      onPointerLeave: cameraResize.onPointerLeave,
+    }
+    : {}
+
+  const previewContent = (
+    <div id="live-recording-preview-content" ref={useHtmlInCanvasPreview ? canvasContentRef : undefined}>
+      <video id="live-screen-video" class={screenHidden ? 'invisible' : ''} ref={screenVideoRef} autoplay muted playsInline />
+      <video
+        id="live-camera-video"
+        class={
+          `live-camera-${state.selectedCorner} ${
+            showCameraPreview ? '' : 'invisible'
+          } ${
+            cameraFullscreen ? 'live-camera-fullscreen' : ''
+          }`
+        }
+        ref={cameraVideoRef}
+        autoplay
+        muted
+        playsInline
+        {...cameraPointerHandlers}
+      />
+    </div>
+  )
 
   return (
     <>
@@ -149,28 +265,17 @@ export function LiveRecordingMode(props: { openPipWindow: (mode: PipWindowMode) 
             </button>
           </div>
         )}
-        <div id="live-recording-preview" ref={previewRef}>
-          <video id="live-screen-video" class={screenHidden ? 'invisible' : ''} ref={screenVideoRef} autoplay muted playsInline />
-          <video
-            id="live-camera-video"
-            class={
-              `live-camera-${state.selectedCorner} ${
-                showCameraPreview ? '' : 'invisible'
-              } ${
-              cameraFullscreen ? 'live-camera-fullscreen' : ''
-              }`
-            }
-            ref={cameraVideoRef}
-            autoplay
-            muted
-            playsInline
-            onPointerMove={cameraFullscreen ? undefined : cameraResize.onPointerMove}
-            onPointerDown={cameraFullscreen ? undefined : cameraResize.onPointerDown}
-            onPointerUp={cameraFullscreen ? undefined : cameraResize.onPointerUp}
-            onPointerCancel={cameraFullscreen ? undefined : cameraResize.onPointerCancel}
-            onPointerLeave={cameraFullscreen ? undefined : cameraResize.onPointerLeave}
-          />
-        </div>
+        {useHtmlInCanvasPreview ? (
+          <canvas
+            id="live-recording-preview"
+            ref={setPreviewElement}
+            layoutsubtree
+          >
+            {previewContent}
+          </canvas>
+        ) : (
+          <div id="live-recording-preview" ref={setPreviewElement}>{previewContent}</div>
+        )}
         {!screenStream && <button id="share-live-screen" class="primary live-share-button recording-entry-button" type="button" onClick={shareScreen}>Share screen</button>}
       </main>
       <div class="live-settings">
@@ -233,7 +338,7 @@ function syncLiveCameraCornerClass(cameraVideo: HTMLVideoElement | null, corner:
   }
 }
 
-function fitLivePreviewToScreen(preview: HTMLDivElement, screenVideo: HTMLVideoElement) {
+function fitLivePreviewToScreen(preview: HTMLElement, screenVideo: HTMLVideoElement) {
   const hasScreenSourceSize = Boolean(screenVideo.srcObject && screenVideo.videoWidth && screenVideo.videoHeight)
 
   if (!hasScreenSourceSize) {
@@ -247,7 +352,7 @@ function fitLivePreviewToScreen(preview: HTMLDivElement, screenVideo: HTMLVideoE
   preview.style.height = `${displaySize.height}px`
 }
 
-function getContainedDisplaySize(preview: HTMLDivElement, sourceWidth: number, sourceHeight: number) {
+function getContainedDisplaySize(preview: HTMLElement, sourceWidth: number, sourceHeight: number) {
   const container = preview.parentElement
   const availableWidth = container?.clientWidth || window.innerWidth || sourceWidth
   const availableHeight = container?.clientHeight || window.innerHeight || sourceHeight
@@ -257,4 +362,8 @@ function getContainedDisplaySize(preview: HTMLDivElement, sourceWidth: number, s
     width: sourceWidth * scale,
     height: sourceHeight * scale,
   }
+}
+
+function isVideoPlaying(video: HTMLVideoElement | null) {
+  return Boolean(video && !video.paused && !video.ended && video.readyState > 1)
 }
